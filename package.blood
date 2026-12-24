@@ -1,0 +1,15 @@
+Package {
+    name: "sap"
+    toolchain: "0.0.19"
+    version: "0.1.0"
+    entry: "sap.main"
+    caps: [.Env, .Fs, .Process, .Stdio, .Scheduler]
+    ffi: Ffi {
+        symbols: [
+            "flistxattr",
+            "CC_SHA1_Init", "CC_SHA1_Update", "CC_SHA1_Final",
+            "CC_SHA256_Init", "CC_SHA256_Update", "CC_SHA256_Final",
+        ]
+    }
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

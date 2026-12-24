@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 840 354" width="840" height="354" role="img" aria-labelledby="title description">
+  <title id="title">Two worktrees, one Git history</title>
+  <desc id="description">For an unchanged file, git worktree add writes another set of data blocks.
+    Sap verifies a copy-on-write clone against the commit. The two files share APFS blocks until
+    a write gives the changed data its own blocks. Each folder has its own files and index.</desc>
+  <style>
+    text { text-anchor: middle; fill: #283630; stroke: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif }
+    .command, .tag { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-weight: 600 }
+    .command { font-size: 22px; letter-spacing: -.6px }
+    .tag { font-size: 11px; letter-spacing: -.4px; fill: #303e36 }
+    .history { font-size: 16px; font-weight: 500; fill: #59645f }
+    .caption { font-size: 20px; font-weight: 600; letter-spacing: -.4px }
+    .surface { fill: #f9f9f5; stroke: #d7dcd5 }
+    .grid { fill: #bdc9bf }
+    .rule { stroke: #d5dad3 }
+    .rail { stroke: #8d9992; fill: none; stroke-width: 1.65 }
+    .pin { fill: #f9f9f5; stroke: #7a8a82; stroke-width: 1.65 }
+    .ink { stroke: #48534e; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.2 }
+    .fine { stroke-width: .8 }
+    .faint { stroke: #59635e; stroke-width: .7; opacity: .6; fill: none }
+    .edge { stroke: #fffffa; stroke-width: 1; opacity: .92; fill: none }
+    .socket { fill: #a7afa8 }
+    .line { stroke: #6a7970; fill: none; stroke-width: 3 }
+    .sap { fill: #176942 }
+    .fork { stroke: #238054; stroke-width: 3.4; fill: none }
+    .shared { color: #359760 }
+    .separate { color: #8d9b93 }
+    @media (prefers-color-scheme: dark) {
+      .surface { fill: #161d1b; stroke: #35423c }
+      .grid { fill: #46564f }
+      .rule { stroke: #35423c }
+      .rail { stroke: #879990 }
+      .pin { fill: #161d1b; stroke: #99aba2 }
+      .line { stroke: #9caca4 }
+      .command, .caption { fill: #e7eee8 }
+      .history { fill: #b6c7bd }
+      .sap { fill: #88dba8 }
+      .fork { stroke: #76cfa0 }
+      .ink { stroke: #283932 }
+      .shared { color: #54bd82 }
+    }
+    @media (max-width: 520px) {
+      .command { font-size: 26px }
+      .history { font-size: 21px }
+      .caption { font-size: 24px }
+    }
+  </style>
+  <defs>
+    <pattern id="grid" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle class="grid" cx="7" cy="7" r=".72"/>
+    </pattern>
+    <linearGradient id="cover" x2="0" y2="1">
+      <stop stop-color="#f8f2de"/>
+      <stop offset=".62" stop-color="#eee7d1"/>
+      <stop offset="1" stop-color="#dbd3bc"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#fffefa"/>
+      <stop offset="1" stop-color="#e6e9e5"/>
+    </linearGradient>
+    <linearGradient id="steel" x2=".16" y2="1">
+      <stop stop-color="#fafbf8"/>
+      <stop offset="1" stop-color="#c5cec8"/>
+    </linearGradient>
+    <radialGradient id="shade">
+      <stop stop-color="#23372b" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#23372b" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- A common history rail above each pair of worktrees. -->
+    <g id="history">
+      <path class="rail" d="M-101 110V83Q-101 69-87 69H-61M61 69H87Q101 69 101 83V110"/>
+      <circle class="pin" cx="-78" cy="69" r="3.6"/>
+      <circle class="pin" cx="78" cy="69" r="3.6"/>
+      <text class="history" y="75">Git history</text>
+    </g>
+
+    <!-- A shallow carrier with a folded rim. All three groups of blocks use
+         the same projection as the two folder stands. -->
+    <g id="carrier" class="ink">
+      <ellipse cx="0" cy="7" rx="83" ry="15" fill="url(#shade)" stroke="none" transform="skewY(8.3)"/>
+      <path fill="#64716a" d="M-59 -4v5l10 1.5 4-2.5v-4zM30 9v5l10 1.5 5-3v-4zM53 3v5l7-4V0z"/>
+      <path fill="#bdc6c0" d="M-65 -8v5q0 1 2.2 1.3L43 13.8q4 .6 6.3-.8l15-9.2Q65 3.3 65 2V-3Z"/>
+      <path fill="#839088" class="fine" d="M46 8v6q1.7 0 3.3-1l15-9.2Q65 3.3 65 2V-3Z"/>
+      <path fill="url(#steel)" d="M-63 -7.1Q-66.5 -7.7-64.1 -9.2L-49 -18.5Q-47 -19.7-43 -19.1L63 -3.6Q66.5 -3 64.1 -1.5L49 7.8Q47 9 43 8.4Z"/>
+      <path class="edge" d="M-62 -8.1L43 7.25Q46 7.7 48 7L63 -2.2"/>
+      <path class="faint" d="M-65 -4.7L44 11.4Q47 11.8 49.5 10.2L65 .8"/>
+      <path fill="#839088" class="fine" d="M-60 -8.7l14-8.6L60 -1.8l-14 8.6z"/>
+      <g fill="#4a574f" stroke="none">
+        <ellipse cx="-57" cy="-3.6" rx="1.2" ry="1.05"/>
+        <ellipse cx="38" cy="10.3" rx="1.2" ry="1.05"/>
+      </g>
+    </g>
+    <g id="jack" class="ink">
+      <path class="socket" d="M-5 -3h10v6Q5 6 0 6T-5 3Z"/>
+      <path class="fine" fill="#e1e6e1" d="M-7 -4H7v5Q7 3 0 3T-7 1Z"/>
+      <ellipse cy="-4" rx="7" ry="2" fill="#f3f5ef" class="fine"/>
+      <ellipse cy="-4" rx="3.6" ry="1.1" fill="#53645a" stroke="none"/>
+    </g>
+    <g id="organizer" class="ink">
+      <use xlink:href="#carrier"/>
+      <!-- Back cover, index tab and accordion folds. -->
+      <g transform="matrix(1 .146 0 1 -44 -18)">
+        <path fill="#c6bea5" d="M0 0v-80q0-4 4-4H32q3 0 5 3l3 5q1 2 4 2h55q4 0 4 4V0Z"/>
+        <path class="edge" d="M1.3 -79q0-3.7 3.3-3.7H32q2.2 0 3.7 2.4l3.4 5.3"/>
+        <path class="faint" d="M6 -79h20m-20 2h13"/>
+        <path fill="#dfdecf" class="fine" d="M1 -69h55l5-8h32l5 8h4v66H1Z"/>
+      </g>
+      <path fill="#ada88f" d="M59 -3l-16 9-5-48 21-16Z"/>
+      <path class="fine" fill="#e7dfc8" d="M59 -3l-6-4 2-38 4-13Z"/>
+      <path class="fine" fill="#ded6be" d="M50 2l-4-4 2-40 5-9Z"/>
+      <!-- Separate sheets, with the corner of the first one turned down. -->
+      <g transform="matrix(1 .146 0 1 -48 -88)">
+        <rect width="102" height="66" rx="2" fill="#edece3"/>
+        <path class="edge" d="M2 1h98"/>
+      </g>
+      <g transform="matrix(1 .146 .04 1 -54 -83)">
+        <rect width="104" height="68" rx="2.5" fill="#fbfcf8"/>
+        <path fill="#d2d7cd" class="fine" d="M93 2h9v12h-9z"/>
+      </g>
+      <g transform="matrix(1 .146 .055 1 -60 -77)">
+        <path fill="url(#paper)" d="M0 63V2Q0 0 2 0H91L103 12V63Z"/>
+        <path fill="#d9e1d9" class="fine" d="M91 0v10q0 2 2 2h10z"/>
+        <path class="faint" d="M8 6h24M8 9h39m4 0h19M8 12h20m4 0h25M8 15h13"/>
+      </g>
+      <!-- The two worktrees have independent folders and branch labels. -->
+      <g transform="matrix(1 .146 .085 1 -65 -64)">
+        <path fill="url(#cover)" d="M0 51V3Q0 0 3 0H31Q34 0 36 2L40 6Q42 8 45 8H100Q103 8 103 11V51Q103 55 99 55H4Q0 55 0 51Z"/>
+        <path class="edge" d="M1.5 48V4q0-2.6 2.6-2.6H31q2.4 0 4 1.6l4 4q2.5 2.5 6 2.5H99q2.5 0 2.5 2.5v36"/>
+        <path class="faint" d="M0 49h103M0 51.5h103"/>
+        <rect x="7" y="17" width="89" height="24" rx="3" class="fine" fill="#b9bbac"/>
+        <rect x="11" y="19.5" width="81" height="18.5" rx="1.2" class="fine" fill="#fbfbf3"/>
+        <path class="edge" d="M11 18.3h80"/>
+        <path class="fine" fill="#686f65" d="M8.2 29a1 1 0 1 0 2 0a1 1 0 1 0-2 0m84.5 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0"/>
+      </g>
+    </g>
+    <g id="pair">
+      <use xlink:href="#history"/>
+      <use xlink:href="#organizer" x="-101" y="192"/>
+      <use xlink:href="#organizer" x="101" y="192"/>
+      <text class="tag" transform="matrix(1 .146 .085 1 -112 168.5)">main</text>
+      <text class="tag" transform="matrix(1 .146 .085 1 90 168.5)">feature/auth</text>
+    </g>
+
+    <!-- Four matching data blocks. Their count is illustrative. -->
+    <g id="block" stroke-width="1">
+      <path fill="currentColor" d="M0 0l13-8 24 3.5V6L24 14 0 10.5Z"/>
+      <path fill="#162b20" fill-opacity=".29" d="M24 3.5l13-8V6L24 14Z"/>
+      <path fill="currentColor" d="M0 0l13-8 24 3.5-13 8Z"/>
+      <path stroke="none" fill="#fff" fill-opacity=".46" d="M1.4 -.3l11.7-7.1 22.4 3.3-11.6 7Z"/>
+      <path class="edge" d="M2 .8l21.5 3.1"/>
+      <path class="faint" d="M0 8.1l24 3.5 13-8"/>
+      <path fill="#fff" fill-opacity=".9" stroke="none" d="M3 3.5l5 .7v2l-5-.7z"/>
+    </g>
+    <g id="blocks" class="ink">
+      <use xlink:href="#carrier"/>
+      <g transform="translate(-59 -13.6)">
+        <use xlink:href="#block"/>
+        <use xlink:href="#block" x="27" y="3.95"/>
+        <use xlink:href="#block" x="54" y="7.9"/>
+        <use xlink:href="#block" x="81" y="11.85"/>
+      </g>
+    </g>
+    <g id="sprout" stroke-linejoin="round" stroke-linecap="round">
+      <path fill="#78bb78" stroke="#286b48" stroke-width="1.35" d="M0 0Q-2-19 24-19C22-6 14 2 0 0Z"/>
+      <path fill="none" stroke="#256040" stroke-width="1.5" d="M-3 3Q4-6 17-14"/>
+      <path fill="none" stroke="#e1f4bd" stroke-width="1" d="M2-6Q6-15 19-17"/>
+    </g>
+  </defs>
+
+  <rect x=".5" y=".5" width="839" height="353" rx="14" class="surface"/>
+  <rect x="14" y="86" width="812" height="224" fill="url(#grid)" opacity=".55"/>
+  <path class="rule" d="M420 23V331"/>
+  <g transform="translate(210 0)">
+    <text class="command" y="38">git worktree add</text>
+    <use xlink:href="#pair"/>
+    <path class="line" d="M-101 199V280M101 199V280"/>
+    <use xlink:href="#jack" x="-101" y="204"/>
+    <use xlink:href="#jack" x="101" y="204"/>
+    <g class="separate">
+      <use xlink:href="#blocks" x="-101" y="283"/>
+      <use xlink:href="#blocks" x="101" y="283"/>
+    </g>
+    <text class="caption" y="332">Writes a second copy</text>
+  </g>
+  <g transform="translate(630 0)">
+    <text class="command sap" y="38">git sap new</text>
+    <use xlink:href="#pair"/>
+    <path class="fork" d="M-101 199C-101 243 0 211 0 255V280M101 199C101 243 0 211 0 255"/>
+    <use xlink:href="#jack" x="-101" y="204"/>
+    <use xlink:href="#jack" x="101" y="204"/>
+    <use xlink:href="#sprout" transform="translate(5 238) rotate(-17)"/>
+    <use xlink:href="#blocks" class="shared" y="283"/>
+    <text class="caption sap" y="332">Shares unchanged blocks</text>
+  </g>
+</svg>

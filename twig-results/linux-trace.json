@@ -1,0 +1,196 @@
+{
+  "twig_revision": "4dc8826dd209516cb5a1cbc37642151dbebc84d5",
+  "twig_version": "git-twig 0.9.0",
+  "git": "git version 2.98.0",
+  "macos": "27.3.1",
+  "cpu": "Apple M1 Pro",
+  "sha256": {
+    "sap": "bd21a5c94f6486c73f45814af1b7690384b5dc8bae25584586a5dc0ed368c6cb",
+    "twig": "dd76d1636d75d5f023238844e341db03f3f8b819b45d6c7f57d363680304585b"
+  },
+  "name": "linux",
+  "source": "23c62304dde29abe92013d85910d03a77dada35d",
+  "target": "23c62304dde29abe92013d85910d03a77dada35d",
+  "tree": "78c11a69c8b8226b0cefc40082c0cdc8030b2f8b",
+  "revision": "HEAD",
+  "files": 97371,
+  "logical_bytes": 1676005664,
+  "worktrees": 1,
+  "rounds": 1,
+  "warmup": [],
+  "samples": [
+    {
+      "tool": "git",
+      "create_ms": 18208.048,
+      "status_ms": 268.635,
+      "ready_ms": 18476.683,
+      "private_bytes": 1918996480,
+      "clones": 0,
+      "user_ms": 2769.306,
+      "system_ms": 12505.764,
+      "phases_ms": {},
+      "backend": "git",
+      "git_commands_ms": {
+        "worktree": [
+          18196.564
+        ],
+        "reset": [
+          18176.882
+        ]
+      }
+    },
+    {
+      "tool": "twig",
+      "create_ms": 24876.682,
+      "status_ms": 97.767,
+      "ready_ms": 24974.449,
+      "private_bytes": 10539008,
+      "clones": 97224,
+      "user_ms": 5955.23,
+      "system_ms": 10280.977,
+      "phases_ms": {
+        "snapshot": 3040.0,
+        "verify": 20164.0,
+        "prepare": 24292.0
+      },
+      "backend": "apfs",
+      "verified": 97265,
+      "git_written": 0,
+      "directory_clones": 24,
+      "hash_workers": 4,
+      "git_commands_ms": {
+        "_run_dashed_": [
+          24868.179
+        ],
+        "rev-parse": [
+          1.413,
+          3.423,
+          1.067,
+          1.284,
+          1.234,
+          1.206,
+          1.405,
+          1.081,
+          1.347,
+          1.353,
+          1.251,
+          1.439,
+          1.187
+        ],
+        "config": [
+          1.171,
+          1.114,
+          1.105,
+          1.238,
+          1.274,
+          1.503,
+          1.348,
+          1.139,
+          1.364
+        ],
+        "for-each-ref": [
+          1.956
+        ],
+        "ls-tree": [
+          469.295,
+          54.558
+        ],
+        "read-tree": [
+          111.916
+        ],
+        "check-attr": [
+          114.206,
+          121.216,
+          108.979,
+          110.274
+        ],
+        "worktree": [
+          1.215,
+          4.766
+        ],
+        "hash-object": [
+          19216.9,
+          19214.269,
+          19214.441,
+          19216.131
+        ],
+        "cat-file": [
+          null
+        ],
+        "update-index": [
+          124.236,
+          128.369
+        ],
+        "write-tree": [
+          103.192
+        ],
+        "diff-index": [
+          8.616
+        ],
+        "reset": [
+          9.747
+        ]
+      }
+    },
+    {
+      "tool": "sap",
+      "create_ms": 9989.203,
+      "status_ms": 133.222,
+      "ready_ms": 10122.425,
+      "private_bytes": 10539008,
+      "clones": 97223,
+      "user_ms": 1409.683,
+      "system_ms": 17361.461,
+      "phases_ms": {
+        "preflight": 11.857,
+        "read-tree": 325.852,
+        "inventory": 15.466,
+        "attributes": 119.612,
+        "plan": 1206.01,
+        "workers": 8018.888,
+        "checkout": 54.523,
+        "write": 1.797,
+        "refresh": 138.615,
+        "diff-index": 14.781,
+        "register": 15.425,
+        "install": 14.108
+      },
+      "backend": "apfs",
+      "verified": 97264,
+      "git_written": 107,
+      "bulk_candidates": 64171,
+      "git_commands_ms": {
+        "_run_dashed_": [
+          9981.478
+        ],
+        "rev-parse": [
+          5.954,
+          2.429
+        ],
+        "config": [
+          1.419
+        ],
+        "read-tree": [
+          319.709
+        ],
+        "check-attr": [
+          108.517
+        ],
+        "checkout-index": [
+          38.646
+        ],
+        "update-index": [
+          132.804
+        ],
+        "diff-index": [
+          9.167
+        ],
+        "worktree": [
+          4.256
+        ]
+      }
+    }
+  ],
+  "trace2": true,
+  "verified": true
+}

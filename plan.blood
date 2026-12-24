@@ -1,0 +1,74 @@
+namespace sap
+
+// The stage starts empty. Collect each ancestor once, then create each
+// level in parallel before starting on its children.
+priv fn ancestors(root: str, groups: Map<str, Vec<u64>>) -> Set<str>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let parents: Set<str> = Set.new()
+    let levels: Vec<Vec<str>> = []
+    for dir in groups.keys_view() {
+        let depth: u64 = 0
+        let bytes: [u8] = dir
+        for i in 0..bytes.len() {
+            if bytes[i] != '/' { continue }
+            if levels.len() == depth { levels.push([]) }
+            let path = dir[0..i].clone()
+            if parents.insert(path.clone()) { levels[depth].push("$root/$path") }
+            depth += 1
+        }
+    }
+    for level in levels {
+        let results = std.tasks.par_map_dynamic(level.view_of(), 1) { path =>
+            try std.sys.Fs.create_dir(path)
+        }
+        for result in move results {
+            if move result is .Err(err) { fail err }
+        }
+    }
+    parents
+}
+
+@derive(Copy)
+priv struct Job { id: u64, cloned: bool, text: bool }
+
+priv fn plan(repo: Repo, stage: Stage, entries: Vec<Entry>, policy: Policy, mask: u16, bulk: bool)
+    -> Vec<Job> needs { std.sys.Fs, std.tasks.Tasks, std.os.Libc, Darwin, std.sys.FsSys } fails { std.sys.IoError, Problem } {
+    let groups: Map<str, Vec<u64>> = Map.new()
+    for i in 0..entries.len() {
+        let path: view str = entries[i].path
+        let base = std.path.file_name(path) ?? ""
+        if entries[i].mode == 0 || std.text.eq_ignore_ascii_case(base, ".gitattributes")
+            || policy.checkout.contains(path) { continue }
+        let dir = std.path.parent(path) ?? ""
+        groups.push_entry(move dir, i)
+    }
+    let parents = ancestors(stage.tree, groups)?
+    let groups_list = groups.into_entries()
+    let results: Vec<Result<bool, Problem>> = std.tasks.par_map_dynamic(groups_list.view_of(), 1) { group =>
+        let (dir, ids) = group
+        try {
+            if dir.is_empty() || parents.contains(dir) {
+                .Ok(false)
+            } else {
+                let dest = "${stage.tree}/$dir"
+                let copied = bulk && ids.len() >= 4
+                    && clone_leaf("${repo.root}/$dir", dest, entries, ids, mask)?
+                if !copied { std.sys.Fs.create_dir(dest)? }
+                .Ok(copied)
+            }
+        } catch {
+            std.sys.IoError { path, kind } => .Err(Problem { why: "$path: ${kind.message()}" }),
+            Problem { why } => .Err(Problem { why }),
+        }
+    }
+    let jobs: Vec<Job> = Vec.with_capacity(entries.len())
+    for i in 0..results.len() {
+        let cloned = match results[i] {
+            .Ok(ok) => ok,
+            .Err(e) => fail e.clone(),
+        }
+        let (_, ids) = groups_list[i]
+        for id in ids { jobs.push(Job { id, cloned, text: policy.text.contains(entries[id].path) }) }
+    }
+    jobs
+}

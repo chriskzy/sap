@@ -1,0 +1,167 @@
+namespace sap
+
+priv const HELP: str = """
+git sap — Copy-on-write Git worktrees for Apple Silicon Macs
+
+  git sap new -b <branch> [<path> [<start-point>]]
+  git sap new [--detach] <path> [<start-point>]
+  git sap list [--porcelain] [-z]
+  git sap remove [--force] <path>
+  git sap warm <branch>            # opt in: keep one spare for a local branch
+  git sap cool                     # remove Sap's hook and unused spare
+
+  git sap new -b feature/auth     # creates ../<repo>-feature-auth
+  git sap new ../login fix/login  # checks out the existing fix/login branch
+
+For file sharing, use a new path on the same APFS volume and omit the
+start point or use HEAD. Other revisions go to Git. Removal keeps the branch.
+Use new or its alias add. See git worktree add -h for all Git options.
+
+Prewarming is off by default. `git sap warm main` prepares a spare now
+and adds a local Git hook to refresh it when main changes.
+
+  SAP_TRACE=1     Show prewarming, clone counts or the reason for using Git.
+  SAP_PROFILE=1   Show timings.
+  SAP_NO_POOL=1   Skip prewarming for this command.
+  SAP_NO_BULK=1   Clone files individually.
+  SAP_NO_CLONE=1  Always use Git.
+
+"""
+
+priv fn enabled(name: str) -> bool needs { std.sys.Env } {
+    (std.sys.Env.var(name) ?? "") == "1"
+}
+
+priv fn trace(message: str) needs { std.sys.Env, std.sys.Stdio } {
+    if enabled("SAP_TRACE") { std.sys.Stdio.eprintln("sap: $message") }
+}
+
+priv fn sibling(root: str, branch: str) -> str {
+    let suffix = branch.replace("/", "-")
+    "$root-$suffix"
+}
+
+priv fn shortcut(branch: str) -> str
+    needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if branch.is_empty() || branch.starts_with("-") {
+        fail Problem { why: "-b needs a new branch name. Try git sap new -h." }
+    }
+    let (root, ref) = all {
+        capture(git(["rev-parse", "--show-toplevel"]))?,
+        output(git(["show-ref", "--verify", "--quiet", "refs/heads/$branch"]))?,
+    }
+    if exit_code(ref.status) == 0 {
+        fail Problem { why: "branch '$branch' already exists. Check git sap list or reopen it with git sap new <path> <branch>." }
+    }
+    sibling(one_line(root)?, branch)
+}
+
+// Git can create a branch before rejecting an occupied path. Reject known
+// collisions before delegating. Only use an existing empty directory when
+// the caller explicitly picked it. Git still arbitrates concurrent adds.
+priv fn check_destination(path: str, inferred: bool)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if path.is_empty() { fail Problem { why: "expected a worktree path" } }
+    if !std.sys.Fs.exists(path)? { return }
+    if !inferred && std.sys.Fs.lstat(path)?.kind is .Dir {
+        let contents = std.sys.Fs.list_lossless(path)?
+        if contents.entries.is_empty() && contents.invalid.is_empty() { return }
+    }
+    fail Problem { why: "$path already exists. Choose a different path with git sap new -b <branch> <path>." }
+}
+
+// Keep the original argument vector for Git. Only recognize forms whose
+// checkout we can predict before the destination is registered.
+priv struct Request {
+    path: str,
+    infer_branch: bool,
+}
+
+priv fn request(args: Vec<str>) -> Option<Request> {
+    if args.is_empty() { return .None }
+    let index: u64 = match args[0] {
+        "-b" => 2,
+        "-d" | "--detach" => 1,
+        _ => 0,
+    }
+    if args.len() < index + 1 || args.len() > index + 2 { return .None }
+    if index == 2 && (args[1].is_empty() || args[1].starts_with("-")) { return .None }
+    if args[index].is_empty() || args[index].starts_with("-") { return .None }
+    let implicit = args.len() == index + 1
+    if !implicit && args[index + 1] != "HEAD" { return .None }
+    .Some(Request { path: args[index].clone(), infer_branch: index == 0 && implicit })
+}
+
+priv fn run() -> u8 needs { Checkout }
+    fails { std.sys.IoError, Problem } {
+    let words: Vec<str> = []
+    for arg in move std.os.args_bytes() {
+        words.push(arg.into_str() catch {
+            std.Malformed { .. } => fail Problem { why: "arguments must be UTF-8" },
+        })
+    }
+    if words.is_empty() || words[0] == "-h" || words[0] == "--help" || words[0] == "help" {
+        std.sys.Stdio.write_out(HELP)?
+        return 0
+    }
+    let args = words.slice(1, words.len())
+    match words[0] {
+        "__notify" if args.len() == 1 => {
+            replenish(args[0])
+            return 0
+        },
+        "__refill" if args.len() == 1 => return refill(args[0])?,
+        "warm" | "cool" => {
+            if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") {
+                std.sys.Stdio.write_out(HELP)?
+                return 0
+            }
+            if words[0] == "warm" && args.len() == 1 { return warm(args[0])? }
+            if words[0] == "cool" && args.is_empty() { return cool()? }
+            fail Problem { why: "usage: git sap warm <branch> | git sap cool" }
+        },
+        "list" | "remove" => return worktree(words[0], args, false)?,
+        "new" | "add" => {},
+        _ => {
+            std.sys.Stdio.eprintln("sap: unknown command '${words[0]}'. Try git sap -h.")
+            return 2
+        },
+    }
+    if args.is_empty() {
+        std.sys.Stdio.eprintln(HELP)
+        return 129
+    }
+    if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") {
+        std.sys.Stdio.write_out(HELP)?
+        return 0
+    }
+    if args[0] == "-b" && args.len() >= 2 && args.len() <= 4 {
+        let inferred = args.len() == 2
+        if inferred { args.push(shortcut(args[1])?) }
+        if !args[2].starts_with("-") { check_destination(args[2], inferred)? }
+        if inferred { std.sys.Stdio.eprintln("sap: ${args[2]}") }
+    }
+    if enabled("SAP_NO_CLONE") {
+        trace("git worktree add (SAP_NO_CLONE=1)")
+    } else if request(args) is .Some(req) {
+        if attempt(req, args)? is .Some(code) { return code }
+    } else {
+        trace("git worktree add (options or revision outside the HEAD fast path)")
+    }
+    worktree("add", args, false)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Darwin, std.tasks.PoolTasks } {
+        try { run()? } catch {
+            Problem { why } => {
+                std.sys.Stdio.eprintln("sap: $why")
+                1
+            },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("sap: $path: ${kind.message()}")
+                1
+            },
+        }
+    }
+}

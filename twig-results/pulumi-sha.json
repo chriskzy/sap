@@ -1,0 +1,206 @@
+{
+  "twig_revision": "4dc8826dd209516cb5a1cbc37642151dbebc84d5",
+  "twig_version": "git-twig 0.9.0",
+  "git": "git version 2.98.0",
+  "macos": "27.3.1",
+  "cpu": "Apple M1 Pro",
+  "sha256": {
+    "sap": "bd21a5c94f6486c73f45814af1b7690384b5dc8bae25584586a5dc0ed368c6cb",
+    "twig": "dd76d1636d75d5f023238844e341db03f3f8b819b45d6c7f57d363680304585b"
+  },
+  "name": "pulumi",
+  "source": "430261138aa08539cd598b9269bfe8f82fd49b78",
+  "target": "430261138aa08539cd598b9269bfe8f82fd49b78",
+  "tree": "56771086e70ddbd601b405740afddc2b7a42510a",
+  "revision": "430261138aa08539cd598b9269bfe8f82fd49b78",
+  "files": 14811,
+  "logical_bytes": 1255510318,
+  "worktrees": 1,
+  "rounds": 3,
+  "warmup": [
+    {
+      "tool": "sap",
+      "create_ms": 6552.709,
+      "status_ms": 262.928,
+      "ready_ms": 6815.637,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 2020.588,
+      "system_ms": 3278.817,
+      "phases_ms": {},
+      "backend": "fallback",
+      "reason": "sap: git worktree add (options or revision outside the HEAD fast path)"
+    },
+    {
+      "tool": "git",
+      "create_ms": 5587.659,
+      "status_ms": 199.689,
+      "ready_ms": 5787.348,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 2001.922,
+      "system_ms": 3054.886,
+      "phases_ms": {},
+      "backend": "git"
+    },
+    {
+      "tool": "twig",
+      "create_ms": 4647.534,
+      "status_ms": 55.117,
+      "ready_ms": 4702.651,
+      "private_bytes": 2154496,
+      "clones": 14802,
+      "user_ms": 3696.238,
+      "system_ms": 3077.978,
+      "phases_ms": {
+        "snapshot": 634.0,
+        "verify": 3084.0,
+        "prepare": 4219.0
+      },
+      "backend": "apfs",
+      "verified": 14811,
+      "git_written": 0,
+      "directory_clones": 20,
+      "hash_workers": 4
+    }
+  ],
+  "samples": [
+    {
+      "tool": "git",
+      "create_ms": 5136.027,
+      "status_ms": 85.709,
+      "ready_ms": 5221.736,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 1986.91,
+      "system_ms": 2784.777,
+      "phases_ms": {},
+      "backend": "git"
+    },
+    {
+      "tool": "twig",
+      "create_ms": 4865.568,
+      "status_ms": 49.427,
+      "ready_ms": 4914.994,
+      "private_bytes": 2154496,
+      "clones": 14802,
+      "user_ms": 3732.66,
+      "system_ms": 3251.908,
+      "phases_ms": {
+        "snapshot": 697.0,
+        "verify": 3276.0,
+        "prepare": 4485.0
+      },
+      "backend": "apfs",
+      "verified": 14811,
+      "git_written": 0,
+      "directory_clones": 20,
+      "hash_workers": 4
+    },
+    {
+      "tool": "sap",
+      "create_ms": 5455.033,
+      "status_ms": 108.643,
+      "ready_ms": 5563.676,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 2013.23,
+      "system_ms": 2887.118,
+      "phases_ms": {},
+      "backend": "fallback",
+      "reason": "sap: git worktree add (options or revision outside the HEAD fast path)"
+    },
+    {
+      "tool": "twig",
+      "create_ms": 4828.297,
+      "status_ms": 57.019,
+      "ready_ms": 4885.316,
+      "private_bytes": 2154496,
+      "clones": 14802,
+      "user_ms": 3727.425,
+      "system_ms": 3143.987,
+      "phases_ms": {
+        "snapshot": 638.0,
+        "verify": 3165.0,
+        "prepare": 4500.0
+      },
+      "backend": "apfs",
+      "verified": 14811,
+      "git_written": 0,
+      "directory_clones": 20,
+      "hash_workers": 4
+    },
+    {
+      "tool": "sap",
+      "create_ms": 5139.108,
+      "status_ms": 284.379,
+      "ready_ms": 5423.487,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 1988.252,
+      "system_ms": 2919.471,
+      "phases_ms": {},
+      "backend": "fallback",
+      "reason": "sap: git worktree add (options or revision outside the HEAD fast path)"
+    },
+    {
+      "tool": "git",
+      "create_ms": 5094.487,
+      "status_ms": 81.072,
+      "ready_ms": 5175.559,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 1989.882,
+      "system_ms": 2830.425,
+      "phases_ms": {},
+      "backend": "git"
+    },
+    {
+      "tool": "sap",
+      "create_ms": 5270.08,
+      "status_ms": 550.191,
+      "ready_ms": 5820.271,
+      "private_bytes": 1289891840,
+      "clones": 0,
+      "user_ms": 1991.919,
+      "system_ms": 2864.408,
+      "phases_ms": {},
+      "backend": "fallback",
+      "reason": "sap: git worktree add (options or revision outside the HEAD fast path)"
+    },
+    {
+      "tool": "git",
+      "create_ms": 5144.034,
+      "status_ms": 47.557,
+      "ready_ms": 5191.59,
+      "private_bytes": 1289990144,
+      "clones": 0,
+      "user_ms": 1985.765,
+      "system_ms": 2921.084,
+      "phases_ms": {},
+      "backend": "git"
+    },
+    {
+      "tool": "twig",
+      "create_ms": 4472.594,
+      "status_ms": 39.695,
+      "ready_ms": 4512.29,
+      "private_bytes": 2154496,
+      "clones": 14802,
+      "user_ms": 3675.878,
+      "system_ms": 3040.95,
+      "phases_ms": {
+        "snapshot": 644.0,
+        "verify": 2975.0,
+        "prepare": 4137.0
+      },
+      "backend": "apfs",
+      "verified": 14811,
+      "git_written": 0,
+      "directory_clones": 20,
+      "hash_workers": 4
+    }
+  ],
+  "direct": true,
+  "verified": true
+}

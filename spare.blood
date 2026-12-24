@@ -1,0 +1,89 @@
+namespace sap
+
+// Only Sap's freshly verified, private stage can become a spare. At claim
+// time check its identity and every file's metadata, including nanosecond
+// ctime: Git status alone accepts ignored files and some converted edits.
+priv fn fingerprint(data: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+priv fn stamp(path: str, kind: std.sys.FileKind, mut data: std.bytes.Bytes) -> u64
+    needs { std.os.Libc } fails { Problem } {
+    let raw = std.os.lstat(path) catch {
+        std.os.Errno { .. } => fail Problem { why: "missing spare entry" },
+    }
+    let st = std.sys.stat_meta(raw)
+    let links = std.sys.stat_nlink(raw)
+    if st.kind != kind || std.sys.stat_flags(raw) != 0 || st.changed.ns < 0 || st.modified.ns < 0
+        || (if kind is .Dir { links < 2 } else { links != 1 }) {
+        fail Problem { why: "unexpected spare metadata" }
+    }
+    data.push_u64_be(st.inode)
+    data.push_u64_be(st.dev)
+    data.push_u64_be(st.changed.ns.to_u64())
+    data.push_u64_be(st.modified.ns.to_u64())
+    data.push_u64_be(st.len)
+    data.push_u16_be(st.mode)
+    links
+}
+
+// Walk the index in order, checking parents before descending. APFS counts
+// every child in a directory's link count, including ignored and empty ones.
+// The index accounts for every expected child, so an extra entry is a miss.
+priv fn tree_stamp(stage: Stage, entries: Vec<Entry>) -> str
+    needs { std.os.Libc } fails { Problem } {
+    let data = std.bytes.Bytes.new()
+    let _ = stamp(stage.index, .File, mut data)?
+    let children = stamp(stage.tree, .Dir, mut data)? - 2
+    let dirs: Set<str> = Set.new()
+    for entry in entries {
+        let path: view str = entry.path
+        for i in 0..path.len() {
+            if path.byte(i) != '/' { continue }
+            let dir = path[0..i].clone()
+            if dirs.insert(dir.clone()) {
+                children += stamp("${stage.tree}/$dir", .Dir, mut data)? - 2
+            }
+        }
+        let kind: std.sys.FileKind = if entry.mode == 0 { .Symlink } else { .File }
+        let _ = stamp("${stage.tree}/$path", kind, mut data)?
+    }
+    if children != entries.len() + dirs.len() { fail Problem { why: "extra spare entries" } }
+    fingerprint(data)
+}
+
+priv fn seal(repo: Repo, stage: Stage, entries: Vec<Entry>, attrs: str, counts: Counts)
+    needs { std.sys.Fs, std.os.Libc } fails { Problem, std.sys.IoError } {
+    let index = fingerprint(std.sys.Fs.read(stage.index)?)
+    let tree = tree_stamp(stage, entries)?
+    let header = "${repo.head} ${counts.shared} ${counts.total} ${counts.bulk}"
+    std.sys.Fs.write_atomic("${stage.dir}/ready", "$header $index $tree ${fingerprint(attrs)}")?
+}
+
+priv fn validate_spare(repo: Repo, stage: Stage, mask: u16) -> Counts
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { Problem, std.sys.IoError } {
+    let info = "${stage.dir}/ready"
+    let fields = small_text(info).split(" ")
+    if fields.len() != 7 || fields[0] != repo.head
+        || (std.sys.Fs.lstat(stage.tree)?.mode & 0o777) != mask {
+        fail Problem { why: "stale spare or different permissions" }
+    }
+    let index = std.sys.Fs.read_regular_bounded_nofollow(stage.index, 128 * 1024 * 1024)?
+    if fingerprint(index) != fields[4] { fail Problem { why: "changed spare index" } }
+    let entries = inventory(index, repo.head.len() / 2)?
+    let counts = Counts {
+        shared: std.num.parse_u64(fields[1]) ?? 0,
+        total: std.num.parse_u64(fields[2]) ?? 0,
+        bulk: std.num.parse_u64(fields[3]) ?? 0,
+    }
+    if counts.total != entries.len() || counts.shared == 0 || counts.shared > counts.total
+        || counts.bulk > counts.total || tree_stamp(stage, entries)? != fields[5] {
+        fail Problem { why: "changed spare contents" }
+    }
+    // Global and .git/info attributes can change without moving HEAD.
+    if fingerprint(attributes(stage, entries)?) != fields[6] {
+        fail Problem { why: "changed checkout attributes" }
+    }
+    let _ = capture(staged(stage, ["diff-index", "--quiet", "--cached", repo.head.clone(), "--"]))?
+    counts
+}

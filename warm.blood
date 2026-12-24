@@ -1,0 +1,186 @@
+namespace sap
+
+// Git appends the transaction phase as a positional argument to the shell
+// command. Drain stdin even for the phases that can veto a Git operation.
+// The final ':' absorbs Git's appended arguments and always succeeds. Only
+// a committed change to this exact ref ever starts Sap, with no inherited I/O.
+priv fn hook_command(ref: str, program: str) -> str {
+    let exe = std.os.shell_quote(program)
+    let cmd = r#"while read -r old new ref; do if test "$1" = committed && test "$ref" = "#
+    cmd.push(std.os.shell_quote(ref))
+    cmd.push(" && test -x $exe; then $exe")
+    cmd.push(r#" __notify "$ref" </dev/null >/dev/null 2>&1; fi; done; :"#)
+    // Let cool identify an unedited command even if the user moved the
+    // binary or manually deleted the pool. This is an ownership convention.
+    "$cmd sap-prewarm-v1-${fingerprint(cmd)}"
+}
+
+priv fn branch_tip(ref: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let result = output(git(["show-ref", "--hash", "--verify", "--", ref.clone()]))?
+    if exit_code(result.status) != 0 { return "" }
+    one_line(std.sys.decode_utf8_lossy(result.stdout))?
+}
+
+// Both the named hook and the private opt-in record must match. A previous
+// automatic pool, a global hook or a late notification cannot opt a repo in.
+priv fn active_ref(root: str, settings: Warming) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !settings.allowed || settings.command.is_empty() || !owned_dir(root) { return "" }
+    let fields = small_text("$root/watch").split("\n")
+    if fields.len() != 2 || !fields[0].starts_with("refs/heads/") || !fields[1].starts_with("/")
+        || hook_command(fields[0], fields[1]) != settings.command { return "" }
+    fields[0].clone()
+}
+
+priv fn matching_branch(repo: Repo, settings: Warming) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let ref = active_ref(pool_dir(repo), settings)
+    if ref.is_empty() || (branch_tip(ref) ?? "") != repo.head { return "" }
+    ref
+}
+
+priv fn hook_entries(local: bool) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["config", "--null"]
+    if local { args.push("--local"); args.push("--no-includes") }
+    args.push("--get-regexp")
+    args.push(if local { "^hook\\.sap-prewarm\\.(command|event)$" } else { "^hook\\.sap-prewarm\\." })
+    let result = output(git(move args))?
+    if exit_code(result.status) == 1 { return "" }
+    if exit_code(result.status) != 0 { fail Problem { why: "cannot read hook configuration" } }
+    std.text.from_utf8(result.stdout) catch {
+        std.Malformed { .. } => fail Problem { why: "invalid hook configuration" },
+    }
+}
+
+priv fn hook_records(command: str) -> str {
+    "hook.sap-prewarm.command\n$command\0hook.sap-prewarm.event\nreference-transaction\0"
+}
+
+// Probe support without writing anything. Older Git versions can accept
+// the config keys but silently ignore them.
+priv fn check_hook_support() needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let result = output(git([
+        "-c", "hook.sap-prewarm.command=:", "-c", "hook.sap-prewarm.event=reference-transaction",
+        "hook", "list", "-z", "reference-transaction",
+    ]))?
+    if exit_code(result.status) != 0 || !std.sys.decode_utf8_lossy(result.stdout).split("\0").contains("sap-prewarm") {
+        fail Problem { why: "prewarming needs Git with named reference-transaction hooks enabled (git hook list)" }
+    }
+}
+
+priv fn unset_hook(key: str, value: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let _ = capture(git(["config", "--local", "--fixed-value", "--unset-all", "hook.sap-prewarm.$key", value.clone()]))?
+}
+
+priv fn remove_hook(required: bool) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let entries = hook_entries(true)?
+    if entries.is_empty() { return }
+    let parts = entries.split("\0")[0].split("\n")
+    if parts.len() == 2 && parts[0] == "hook.sap-prewarm.command" {
+        let command = parts[1]
+        let marker = " sap-prewarm-v1-"
+        let body = command.split(marker)
+        let digest = body.pop() ?? ""
+        if !body.is_empty() && digest == fingerprint(std.text.join(body, marker)) {
+            if entries == hook_records(command) {
+                unset_hook("event", "reference-transaction")?
+            } else if entries != "hook.sap-prewarm.command\n$command\0" {
+                fail Problem { why: "hook.sap-prewarm changed; leaving it alone" }
+            }
+            // Also handles interruption between the two config writes.
+            unset_hook("command", command)?
+            return
+        }
+    }
+    if required { fail Problem { why: "hook.sap-prewarm changed; leaving it alone" } }
+}
+
+priv fn activate(root: str, ref: str, watcher: std.sys.SignalWatcher)
+    needs { Checkout } fails { Problem, std.sys.IoError, Cancelled } {
+    let exe = std.sys.Process.self_path()?
+    if !exe.starts_with("/") || exe.contains("\n") { fail Problem { why: "unsupported executable path" } }
+    let command = hook_command(ref, exe)
+    let entries = hook_entries(false)?
+    if !entries.is_empty() {
+        if entries != hook_records(command) || hook_entries(true)? != entries || small_text("$root/watch") != "$ref\n$exe" {
+            fail Problem { why: "hook.sap-prewarm is already configured. Run git sap cool before changing branches." }
+        }
+        maintain(root, ref, watcher)?
+        return
+    }
+    // Install the command before the event so Git can never encounter a
+    // half-installed hook. Undo our exact additions if preparation fails.
+    std.sys.Fs.write_atomic("$root/watch", "$ref\n$exe")?
+    errdefer { let _ = try std.sys.Fs.remove("$root/watch") }
+    let _ = capture(git(["config", "--local", "--add", "hook.sap-prewarm.command", command.clone()]))?
+    errdefer { let _: Option<()> = try unset_hook("command", command) }
+    let _ = capture(git(["config", "--local", "--add", "hook.sap-prewarm.event", "reference-transaction"]))?
+    errdefer { let _: Option<()> = try unset_hook("event", "reference-transaction") }
+    maintain(root, ref, watcher)?
+}
+
+priv fn warm(branch: str) -> u8 needs { Checkout } fails { Problem, std.sys.IoError } {
+    let ref = "refs/heads/$branch"
+    if branch.is_empty() || branch.starts_with("-") || branch == "HEAD"
+        || exit_code(output(git(["check-ref-format", ref.clone()]))?.status) != 0 || branch_tip(ref)?.is_empty() {
+        fail Problem { why: "expected an existing local branch. Try git sap warm main." }
+    }
+    let (repo, settings) = source()?
+    if !settings.allowed { fail Problem { why: "prewarming is disabled by the environment or Git configuration" } }
+    check_hook_support()?
+    let root = pool_dir(repo)
+    let fresh = !std.sys.Fs.exists(root)?
+    if fresh { make_private(root)? }
+    if !owned_dir(root) { fail Problem { why: "not a private Sap pool: $root" } }
+    let watcher = std.sys.Signals.open([.Int, .Hup, .Term])?
+    defer watcher.close()?
+    try {
+        std.sys.Fs.with_lock("$root/worker.lock", .Exclusive) {
+            if !owned_dir(root) { fail Problem { why: "pool changed while enabling prewarming" } }
+            errdefer { if fresh { let _ = try remove_empty_pool(root) } }
+            activate(root, ref, watcher)?
+        }?
+        std.sys.Stdio.eprintln("sap: prewarming $branch. Run git sap cool to stop.")
+        0
+    } catch {
+        Cancelled { code } => code,
+        _ => ?,
+    }
+}
+
+// Remove only a known, empty administrative directory. Leave unexpected
+// entries alone, even if they appeared during a failed installation.
+priv fn remove_empty_pool(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    if !owned_dir(root) { return }
+    let contents = std.sys.Fs.list_lossless(root)?
+    if !contents.invalid.is_empty() { return }
+    for entry in contents.entries {
+        if !(entry.kind is .File) || (entry.name != "worker.lock" && entry.name != "owner" && entry.name != "demand") {
+            return
+        }
+    }
+    if std.sys.Fs.exists("$root/demand")? { std.sys.Fs.remove("$root/demand")? }
+    std.sys.Fs.remove("$root/owner")?
+    std.sys.Fs.remove("$root/worker.lock")?
+    std.sys.Fs.remove(root)?
+}
+
+priv fn cool() -> u8 needs { Checkout } fails { Problem, std.sys.IoError } {
+    // Disabling must still work after HEAD, the installed executable or
+    // checkout eligibility changes. Never edit a global or unrelated hook.
+    let common = one_line(capture(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)?
+    let root = "$common/sap-pool-v1"
+    if !std.sys.Fs.exists(root)? {
+        remove_hook(false)?
+        return 0
+    }
+    if !owned_dir(root) { fail Problem { why: "not a private Sap pool: $root" } }
+    std.sys.Fs.with_lock("$root/worker.lock", .Exclusive) {
+        if !owned_dir(root) { return }
+        remove_hook(true)?
+        if std.sys.Fs.exists("$root/watch")? { std.sys.Fs.remove("$root/watch")? }
+        prune(root, "")?
+        remove_empty_pool(root)?
+    }?
+    std.sys.Stdio.eprintln("sap: prewarming off")
+    0
+}

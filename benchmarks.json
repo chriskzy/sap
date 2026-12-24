@@ -1,0 +1,803 @@
+{
+  "git": "git version 2.98.0",
+  "macos": "27.3.1",
+  "cpu": "Apple M1 Pro",
+  "blood": "blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)",
+  "python": "3.15.3",
+  "rounds": 6,
+  "blood_threads": "auto",
+  "binaries": {
+    "sap": "bd21a5c94f6486c73f45814af1b7690384b5dc8bae25584586a5dc0ed368c6cb",
+    "before": "d4dba330746f89bad085993a1826755f733cf560ec32eec0cbf491f202cf37d7"
+  },
+  "cases": {
+    "tiny": {
+      "files": 32,
+      "warmup": [
+        {
+          "tool": "sap",
+          "create_ms": 67.9655,
+          "ready_ms": 79.341167,
+          "create_user_ms": 32.29899999999999,
+          "create_system_ms": 32.058,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "before",
+          "create_ms": 103.590333,
+          "ready_ms": 114.608916,
+          "create_user_ms": 55.144,
+          "create_system_ms": 63.460000000000015,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "git",
+          "create_ms": 25.329959,
+          "ready_ms": 35.573459,
+          "create_user_ms": 8.167000000000007,
+          "create_system_ms": 14.200999999999992,
+          "private_bytes": 159744,
+          "clones": 0
+        }
+      ],
+      "samples": [
+        {
+          "tool": "git",
+          "create_ms": 26.03275,
+          "ready_ms": 36.953625,
+          "create_user_ms": 8.28899999999999,
+          "create_system_ms": 14.480999999999995,
+          "private_bytes": 159744,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 101.47125,
+          "ready_ms": 112.572375,
+          "create_user_ms": 55.204,
+          "create_system_ms": 59.757000000000005,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "sap",
+          "create_ms": 72.128792,
+          "ready_ms": 83.813542,
+          "create_user_ms": 32.957000000000015,
+          "create_system_ms": 32.802,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "git",
+          "create_ms": 25.528916,
+          "ready_ms": 35.753333,
+          "create_user_ms": 7.9859999999999935,
+          "create_system_ms": 14.222999999999985,
+          "private_bytes": 159744,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 71.020542,
+          "ready_ms": 82.374959,
+          "create_user_ms": 31.786999999999953,
+          "create_system_ms": 31.828999999999997,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "before",
+          "create_ms": 102.506166,
+          "ready_ms": 114.946791,
+          "create_user_ms": 55.27899999999997,
+          "create_system_ms": 60.40699999999999,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "before",
+          "create_ms": 98.197666,
+          "ready_ms": 108.058333,
+          "create_user_ms": 55.30299999999999,
+          "create_system_ms": 60.24000000000007,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "git",
+          "create_ms": 24.857625,
+          "ready_ms": 35.006,
+          "create_user_ms": 7.659000000000082,
+          "create_system_ms": 14.037999999999995,
+          "private_bytes": 159744,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 67.09675,
+          "ready_ms": 76.500833,
+          "create_user_ms": 32.24100000000008,
+          "create_system_ms": 31.576999999999966,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "before",
+          "create_ms": 102.7495,
+          "ready_ms": 113.990542,
+          "create_user_ms": 55.42400000000003,
+          "create_system_ms": 61.443000000000026,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "sap",
+          "create_ms": 67.729209,
+          "ready_ms": 77.712459,
+          "create_user_ms": 31.823999999999963,
+          "create_system_ms": 32.01200000000004,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "git",
+          "create_ms": 23.99325,
+          "ready_ms": 34.488,
+          "create_user_ms": 7.507999999999959,
+          "create_system_ms": 13.398000000000021,
+          "private_bytes": 159744,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 67.751,
+          "ready_ms": 76.678083,
+          "create_user_ms": 31.740999999999907,
+          "create_system_ms": 31.24499999999997,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "git",
+          "create_ms": 25.959375,
+          "ready_ms": 36.246417,
+          "create_user_ms": 7.943000000000033,
+          "create_system_ms": 14.394000000000018,
+          "private_bytes": 159744,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 108.674042,
+          "ready_ms": 118.495375,
+          "create_user_ms": 59.240999999999985,
+          "create_system_ms": 65.57100000000015,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "sap",
+          "create_ms": 66.973958,
+          "ready_ms": 76.957417,
+          "create_user_ms": 31.982999999999983,
+          "create_system_ms": 31.970000000000056,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "before",
+          "create_ms": 100.926542,
+          "ready_ms": 113.626542,
+          "create_user_ms": 55.67199999999994,
+          "create_system_ms": 63.60900000000002,
+          "private_bytes": 24576,
+          "clones": 32
+        },
+        {
+          "tool": "git",
+          "create_ms": 26.452,
+          "ready_ms": 37.646792,
+          "create_user_ms": 8.087000000000067,
+          "create_system_ms": 14.924999999999855,
+          "private_bytes": 159744,
+          "clones": 0
+        }
+      ],
+      "file_bytes": 1024
+    },
+    "source": {
+      "files": 2048,
+      "warmup": [
+        {
+          "tool": "sap",
+          "create_ms": 167.1545,
+          "ready_ms": 184.511958,
+          "create_user_ms": 47.60999999999993,
+          "create_system_ms": 307.5700000000001,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "before",
+          "create_ms": 346.192084,
+          "ready_ms": 363.37825,
+          "create_user_ms": 102.08699999999982,
+          "create_system_ms": 880.0069999999995,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "git",
+          "create_ms": 322.857875,
+          "ready_ms": 395.143459,
+          "create_user_ms": 20.12600000000009,
+          "create_system_ms": 297.9769999999995,
+          "private_bytes": 8593408,
+          "clones": 0
+        }
+      ],
+      "samples": [
+        {
+          "tool": "git",
+          "create_ms": 325.477667,
+          "ready_ms": 399.79775,
+          "create_user_ms": 20.186000000000035,
+          "create_system_ms": 299.68899999999985,
+          "private_bytes": 8593408,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 348.098291,
+          "ready_ms": 365.956791,
+          "create_user_ms": 103.27399999999986,
+          "create_system_ms": 855.651,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "sap",
+          "create_ms": 205.219583,
+          "ready_ms": 225.037417,
+          "create_user_ms": 48.57800000000001,
+          "create_system_ms": 320.9689999999998,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "git",
+          "create_ms": 327.408834,
+          "ready_ms": 402.207459,
+          "create_user_ms": 20.801999999999985,
+          "create_system_ms": 301.69800000000004,
+          "private_bytes": 8593408,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 230.773875,
+          "ready_ms": 257.522541,
+          "create_user_ms": 50.87299999999995,
+          "create_system_ms": 252.95000000000022,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "before",
+          "create_ms": 349.135958,
+          "ready_ms": 366.723208,
+          "create_user_ms": 102.59700000000005,
+          "create_system_ms": 838.8709999999993,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "before",
+          "create_ms": 360.72175,
+          "ready_ms": 377.916417,
+          "create_user_ms": 103.5330000000001,
+          "create_system_ms": 861.8370000000014,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "git",
+          "create_ms": 346.308666,
+          "ready_ms": 421.134541,
+          "create_user_ms": 20.86699999999997,
+          "create_system_ms": 301.88300000000015,
+          "private_bytes": 8593408,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 167.319584,
+          "ready_ms": 184.587334,
+          "create_user_ms": 47.60000000000009,
+          "create_system_ms": 282.94499999999977,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "before",
+          "create_ms": 363.054291,
+          "ready_ms": 381.262291,
+          "create_user_ms": 102.25200000000001,
+          "create_system_ms": 828.8109999999999,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "sap",
+          "create_ms": 165.163917,
+          "ready_ms": 188.967583,
+          "create_user_ms": 47.83999999999988,
+          "create_system_ms": 292.351,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "git",
+          "create_ms": 330.710542,
+          "ready_ms": 408.628917,
+          "create_user_ms": 20.66100000000004,
+          "create_system_ms": 300.20999999999987,
+          "private_bytes": 8593408,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 177.227084,
+          "ready_ms": 197.740209,
+          "create_user_ms": 50.11099999999979,
+          "create_system_ms": 283.66199999999964,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "git",
+          "create_ms": 341.245,
+          "ready_ms": 417.269292,
+          "create_user_ms": 21.403000000000283,
+          "create_system_ms": 306.8340000000003,
+          "private_bytes": 8593408,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 371.479666,
+          "ready_ms": 389.95475,
+          "create_user_ms": 105.51399999999988,
+          "create_system_ms": 810.6180000000016,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "sap",
+          "create_ms": 170.567375,
+          "ready_ms": 190.399792,
+          "create_user_ms": 47.9339999999997,
+          "create_system_ms": 279.4069999999991,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "before",
+          "create_ms": 371.978708,
+          "ready_ms": 390.310333,
+          "create_user_ms": 102.43800000000024,
+          "create_system_ms": 806.4859999999978,
+          "private_bytes": 200704,
+          "clones": 2048
+        },
+        {
+          "tool": "git",
+          "create_ms": 335.271584,
+          "ready_ms": 409.972667,
+          "create_user_ms": 20.89799999999986,
+          "create_system_ms": 303.85099999999807,
+          "private_bytes": 8593408,
+          "clones": 0
+        }
+      ],
+      "file_bytes": 4096
+    },
+    "assets": {
+      "files": 64,
+      "warmup": [
+        {
+          "tool": "sap",
+          "create_ms": 107.100125,
+          "ready_ms": 120.818125,
+          "create_user_ms": 93.3129999999993,
+          "create_system_ms": 62.03199999999853,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "before",
+          "create_ms": 220.079417,
+          "ready_ms": 234.850875,
+          "create_user_ms": 387.66999999999996,
+          "create_system_ms": 131.15200000000016,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "git",
+          "create_ms": 132.822458,
+          "ready_ms": 493.4295,
+          "create_user_ms": 37.22599999999954,
+          "create_system_ms": 87.7139999999983,
+          "private_bytes": 134250496,
+          "clones": 0
+        }
+      ],
+      "samples": [
+        {
+          "tool": "git",
+          "create_ms": 141.6525,
+          "ready_ms": 494.873083,
+          "create_user_ms": 37.829999999999586,
+          "create_system_ms": 90.18000000000015,
+          "private_bytes": 134250496,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 224.464417,
+          "ready_ms": 239.764917,
+          "create_user_ms": 385.9669999999991,
+          "create_system_ms": 129.4460000000015,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "sap",
+          "create_ms": 96.434416,
+          "ready_ms": 106.93225,
+          "create_user_ms": 91.77000000000035,
+          "create_system_ms": 59.24900000000122,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "git",
+          "create_ms": 136.719167,
+          "ready_ms": 486.377292,
+          "create_user_ms": 37.07299999999947,
+          "create_system_ms": 83.68000000000109,
+          "private_bytes": 134250496,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 95.784125,
+          "ready_ms": 108.876833,
+          "create_user_ms": 91.92700000000009,
+          "create_system_ms": 58.70600000000081,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "before",
+          "create_ms": 227.74625,
+          "ready_ms": 239.278084,
+          "create_user_ms": 387.4090000000017,
+          "create_system_ms": 125.30500000000089,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "before",
+          "create_ms": 223.796209,
+          "ready_ms": 234.713,
+          "create_user_ms": 388.95899999999983,
+          "create_system_ms": 121.72500000000142,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "git",
+          "create_ms": 126.113291,
+          "ready_ms": 481.722583,
+          "create_user_ms": 36.90699999999936,
+          "create_system_ms": 83.50300000000033,
+          "private_bytes": 134250496,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 102.901291,
+          "ready_ms": 113.731708,
+          "create_user_ms": 92.60900000000127,
+          "create_system_ms": 60.12099999999876,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "before",
+          "create_ms": 208.99425,
+          "ready_ms": 220.27225,
+          "create_user_ms": 384.4900000000013,
+          "create_system_ms": 127.02700000000178,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "sap",
+          "create_ms": 96.533584,
+          "ready_ms": 107.543084,
+          "create_user_ms": 92.35700000000158,
+          "create_system_ms": 60.60199999999938,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "git",
+          "create_ms": 126.630042,
+          "ready_ms": 283.418084,
+          "create_user_ms": 37.4339999999993,
+          "create_system_ms": 82.93500000000265,
+          "private_bytes": 134250496,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 101.08625,
+          "ready_ms": 111.445417,
+          "create_user_ms": 94.21899999999894,
+          "create_system_ms": 62.04100000000068,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "git",
+          "create_ms": 127.614916,
+          "ready_ms": 473.605666,
+          "create_user_ms": 36.693999999998894,
+          "create_system_ms": 83.76099999999909,
+          "private_bytes": 134250496,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 215.278833,
+          "ready_ms": 226.772125,
+          "create_user_ms": 383.8930000000005,
+          "create_system_ms": 122.62099999999876,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "sap",
+          "create_ms": 99.409375,
+          "ready_ms": 111.68625,
+          "create_user_ms": 92.21299999999921,
+          "create_system_ms": 59.64299999999767,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "before",
+          "create_ms": 224.943208,
+          "ready_ms": 235.337833,
+          "create_user_ms": 386.4190000000001,
+          "create_system_ms": 128.57100000000088,
+          "private_bytes": 28672,
+          "clones": 64
+        },
+        {
+          "tool": "git",
+          "create_ms": 126.979542,
+          "ready_ms": 476.934583,
+          "create_user_ms": 37.2129999999995,
+          "create_system_ms": 83.89099999999772,
+          "private_bytes": 134250496,
+          "clones": 0
+        }
+      ],
+      "file_bytes": 2097152
+    },
+    "local": {
+      "files": 4758,
+      "warmup": [
+        {
+          "tool": "sap",
+          "create_ms": 582.058625,
+          "ready_ms": 651.715834,
+          "create_user_ms": 250.92399999999947,
+          "create_system_ms": 1586.4670000000026,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "before",
+          "create_ms": 1399.532458,
+          "ready_ms": 1484.325833,
+          "create_user_ms": 1031.8539999999991,
+          "create_system_ms": 2113.4299999999976,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "git",
+          "create_ms": 1268.505541,
+          "ready_ms": 2173.156916,
+          "create_user_ms": 401.0730000000002,
+          "create_system_ms": 819.8819999999998,
+          "private_bytes": 378155008,
+          "clones": 0
+        }
+      ],
+      "samples": [
+        {
+          "tool": "git",
+          "create_ms": 1208.474834,
+          "ready_ms": 1500.201792,
+          "create_user_ms": 389.10299999999864,
+          "create_system_ms": 789.3690000000006,
+          "private_bytes": 378155008,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 1244.838583,
+          "ready_ms": 1317.006708,
+          "create_user_ms": 1023.6439999999973,
+          "create_system_ms": 2111.698999999998,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "sap",
+          "create_ms": 547.182833,
+          "ready_ms": 620.008083,
+          "create_user_ms": 239.19099999999816,
+          "create_system_ms": 1518.656,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "git",
+          "create_ms": 1248.386667,
+          "ready_ms": 2098.82275,
+          "create_user_ms": 401.39900000000137,
+          "create_system_ms": 820.3090000000018,
+          "private_bytes": 378155008,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 556.856792,
+          "ready_ms": 633.955375,
+          "create_user_ms": 241.84699999999992,
+          "create_system_ms": 1565.8639999999978,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "before",
+          "create_ms": 1224.26575,
+          "ready_ms": 1294.738708,
+          "create_user_ms": 1025.1389999999994,
+          "create_system_ms": 2100.656000000001,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "before",
+          "create_ms": 1154.802209,
+          "ready_ms": 1224.95825,
+          "create_user_ms": 1008.6410000000008,
+          "create_system_ms": 2227.490000000003,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "git",
+          "create_ms": 1207.443709,
+          "ready_ms": 2164.427959,
+          "create_user_ms": 388.55799999999977,
+          "create_system_ms": 800.2579999999995,
+          "private_bytes": 378155008,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 525.914,
+          "ready_ms": 594.155542,
+          "create_user_ms": 234.49000000000098,
+          "create_system_ms": 1557.9639999999984,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "before",
+          "create_ms": 1173.739792,
+          "ready_ms": 1243.072458,
+          "create_user_ms": 1011.846000000002,
+          "create_system_ms": 2267.2060000000015,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "sap",
+          "create_ms": 534.272292,
+          "ready_ms": 604.559209,
+          "create_user_ms": 239.02499999999804,
+          "create_system_ms": 1585.8910000000037,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "git",
+          "create_ms": 1202.332083,
+          "ready_ms": 1758.477708,
+          "create_user_ms": 388.5570000000023,
+          "create_system_ms": 795.2900000000013,
+          "private_bytes": 378155008,
+          "clones": 0
+        },
+        {
+          "tool": "sap",
+          "create_ms": 531.868084,
+          "ready_ms": 603.272375,
+          "create_user_ms": 235.77000000000226,
+          "create_system_ms": 1538.2680000000023,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "git",
+          "create_ms": 1224.043583,
+          "ready_ms": 2060.628708,
+          "create_user_ms": 388.70800000000116,
+          "create_system_ms": 811.3820000000019,
+          "private_bytes": 378155008,
+          "clones": 0
+        },
+        {
+          "tool": "before",
+          "create_ms": 1331.645917,
+          "ready_ms": 1400.111459,
+          "create_user_ms": 1013.5700000000014,
+          "create_system_ms": 2125.985,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "sap",
+          "create_ms": 553.554583,
+          "ready_ms": 624.382583,
+          "create_user_ms": 236.92899999999995,
+          "create_system_ms": 1539.8579999999952,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "before",
+          "create_ms": 1124.847209,
+          "ready_ms": 1194.388459,
+          "create_user_ms": 1001.8470000000015,
+          "create_system_ms": 2243.1980000000067,
+          "private_bytes": 585728,
+          "clones": 4673
+        },
+        {
+          "tool": "git",
+          "create_ms": 1570.300875,
+          "ready_ms": 1848.5105,
+          "create_user_ms": 398.4500000000004,
+          "create_system_ms": 884.6920000000011,
+          "private_bytes": 378155008,
+          "clones": 0
+        }
+      ],
+      "commit": "93f86f2d824536d93fa42479e97c2ab80192900f"
+    }
+  }
+}

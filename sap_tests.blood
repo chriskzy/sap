@@ -1,0 +1,160 @@
+namespace sap
+
+test "recognize only supported HEAD checkouts" {
+    assert request(["-b", "feature/auth", "../wt", "HEAD"]).is_some()
+    assert request(["--detach", "../wt"]).is_some()
+    assert request(["../wt", "HEAD"]).is_some()
+    assert request(["../wt"]) is .Some(Request { infer_branch: true, .. })
+    assert request(["--no-checkout", "../wt"]).is_none()
+    assert request(["-b", "bad"]).is_none()
+    assert request(["../wt", "HEAD~1"]).is_none()
+    assert request(["-B", "danger", "../wt"]).is_none()
+    assert request(["--", "-odd"]).is_none()
+    assert sibling("/tmp/my repo", "feature/auth") == "/tmp/my repo-feature-auth"
+}
+
+test "v2 index keeps embedded tabs and newlines" {
+    let data: [u8; 104] = [0; 104]
+    std.bytes.store_u32_be_slice(mut data, 0, 0x44495243)
+    std.bytes.store_u32_be_slice(mut data, 4, 2)
+    std.bytes.store_u32_be_slice(mut data, 8, 1)
+    std.bytes.store_u32_be_slice(mut data, 36, 0o100755)
+    let path = "a/λ\tc\nd"
+    data[73] = path.len().to_u8()
+    for i in 0..path.len() { data[74 + i] = path.byte(i) }
+    let tree = inventory(data, 20)?
+    assert tree.len() == 1
+    assert tree[0].path == "a/λ\tc\nd"
+    assert std.enc.hex_str(object_id(tree[0], data, 20)) == "0000000000000000000000000000000000000000"
+    assert tree[0].mode == 0o777
+    assert (try inventory(data[0..98], 20)).is_err()
+    data[74] = 0xff
+    assert (try inventory(data, 20)).is_err()
+    data[74] = 'a'
+    std.bytes.store_u32_be_slice(mut data, 36, 0o160000)
+    assert (try inventory(data, 20)).is_err()
+}
+
+test "path check rejects traversal at every component" (seed: u64) {
+    let prefix = "dir-$seed"
+    for bad in ["", ".", "..", ".Git", ".git"] {
+        assert !safe_path("$prefix/$bad/a")
+        assert !safe_path("$bad/a")
+        assert !safe_path("$prefix/$bad")
+    }
+    assert safe_path("$prefix/.gitignore")
+    assert safe_path("$prefix/..notes")
+}
+
+test "only unconverted text can share after a raw comparison" {
+    let p = conversions("a\0eol\0crlf\0a\0text\0auto\0b\0text\0auto\0c\0text\0unset\0")?
+    assert p.checkout.contains("a")
+    assert p.text.contains("b")
+    assert !p.text.contains("c")
+    assert (try conversions("x\0filter\0lfs\0")).is_err()
+    assert (try conversions("x\0eol\0")).is_err()
+    assert (try check_config("core.autocrlf\ntrue\0")).is_err()
+    assert (try check_config("core.sparsecheckout\ntrue\0")).is_err()
+    assert check_config("core.autocrlf\nfalse\0")?.command.is_empty()
+}
+
+test "only a configured Sap ref hook can enable prewarming" {
+    assert check_config("hook.other.event\nreference-transaction\0")?.command.is_empty()
+    assert check_config("hook.sap-prewarm.command\ncmd\0")?.command.is_empty()
+    assert check_config(hook_records("cmd"))?.command == "cmd"
+    assert !check_config("core.symlinks\nfalse\0")?.allowed
+    assert (try check_config("hook.other.event\npost-checkout\0")).is_err()
+}
+
+test "private Git commands never use the source index" {
+    let stage = Stage {
+        dir: "/tmp/s", tree: "/tmp/s/tree", index: "/tmp/s/index", admin: "/r/.git",
+        env: ["GIT_INDEX_FILE=/tmp/s/index"],
+    }
+    let cmd = staged(stage, ["read-tree", "HEAD"])
+    assert cmd.cwd == stage.tree
+    assert cmd.program == "git"
+    assert cmd.env == .Some(["GIT_INDEX_FILE=/tmp/s/index"])
+    assert cmd.args.contains("--work-tree=/tmp/s/tree")
+    assert cmd.args.contains("core.fsmonitor=false")
+}
+
+test "Git blob IDs include the header and exact byte length" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-blob-")?
+        defer tmp.close()?
+        let file = tmp.join("blob")?
+        std.sys.write_text(file, "sap\n")?
+        let sha1 = std.enc.hex_decode_vec("61ccb2e7afc7806ac0bf549d9474f6a7d50b9b48")?
+        let sha256 = std.enc.hex_decode_vec("1d41e407b998e25ee3a9f93ab297330fa72e3fb52aa2170b3c07be6261ab293a")?
+        let buf = std.bytes.Bytes.new()
+        for id in [sha1.clone(), sha256] {
+            let fd = std.os.open(file, std.os.O_RDONLY, 0)?
+            defer std.os.close_quiet(move fd)
+            assert verify_blob(fd, 4, id, true, mut buf)? is .Verified
+        }
+        std.sys.write_text(file, "Sap\n")?
+        let changed = std.os.open(file, std.os.O_RDONLY, 0)?
+        defer std.os.close_quiet(move changed)
+        assert verify_blob(changed, 4, sha1, true, mut buf)? is .Mismatch
+        std.sys.write_text(file, "")?
+        let empty = std.os.open(file, std.os.O_RDONLY, 0)?
+        defer std.os.close_quiet(move empty)
+        let empty_id = std.enc.hex_decode_vec("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")?
+        assert verify_blob(empty, 0, empty_id, true, mut buf)? is .Verified
+    }
+}
+
+test "keep Git's text check when CR and LF straddle read buffers" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-text-")?
+        defer tmp.close()?
+        let file = tmp.join("blob")?
+        let buf = std.bytes.Bytes.new()
+        buf.resize(256 * 1024 - 1, 'X')
+        buf.push_str("\r\nclean\n")
+        let size = buf.len()
+        std.sys.Fs.write(file, buf.into_vec())?
+        let oid = std.enc.hex_decode_vec("6972bf4706ba0a27f14443f13b3efda6444fa9e3")?
+        let scratch = std.bytes.Bytes.new()
+        for text in [true, false] {
+            let fd = std.os.open(file, std.os.O_RDONLY, 0)?
+            defer std.os.close_quiet(move fd)
+            let blob = verify_blob(fd, size, oid, text, mut scratch)?
+            if text { assert blob is .RefreshText } else { assert blob is .Verified }
+        }
+    }
+}
+
+test "a bulk clone requires exactly the expected regular files" {
+    let names: Set<str> = Set.new()
+    let _ = names.insert("only")
+    let file = std.sys.DirEntry { name: "only", kind: .File }
+    assert exact_files(names, [file.clone()])
+    assert !exact_files(names, [])
+    assert !exact_files(names, [file, std.sys.DirEntry { name: "extra", kind: .File }])
+    assert !exact_files(names, [std.sys.DirEntry { name: "other", kind: .File }])
+    assert !exact_files(names, [std.sys.DirEntry { name: "only", kind: .Symlink }])
+    assert !exact_files(names, [std.sys.DirEntry { name: "only", kind: .Dir }])
+}
+
+test "exclusive publish never replaces a competing file or symlink" {
+    provide { std.sys.Host, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-rename-")?
+        defer tmp.close()?
+        let base = std.sys.Fs.resolve(tmp.path())?
+        let from = "$base/source"
+        let dest = "$base/target"
+        std.sys.write_text(from, "verified")?
+        std.sys.write_text(dest, "theirs")?
+        assert (try publish(from, dest)).is_err()
+        assert std.sys.Fs.read_text(dest)? == "theirs"
+        std.sys.Fs.remove(dest)?
+        std.sys.Fs.symlink("source", dest)?
+        assert (try publish(from, dest)).is_err()
+        assert std.sys.Fs.read_link(dest)? == "source"
+        std.sys.Fs.remove(dest)?
+        publish(from, dest)?
+        assert std.sys.Fs.read_text(dest)? == "verified"
+    }
+}

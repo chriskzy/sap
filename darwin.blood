@@ -1,0 +1,106 @@
+namespace sap
+
+// Blood already binds fclonefileat and renamex_np in std.sys.FsSys.
+// A slice supplies the two middle arguments of flistxattr (pointer, size_t).
+priv shareable extern service Darwin {
+    fn attributes(fd: i32, mut names: [u8], options: i32) -> i64
+        fails { std.os.Errno } = "flistxattr";
+    fn init1(@ptr mut ctx: [u32]) -> i32 = "CC_SHA1_Init";
+    fn update1(@ptr mut ctx: [u32], @ptr data: [u8], len: u32) -> i32 = "CC_SHA1_Update";
+    fn final1(@ptr mut out: [u8], @ptr mut ctx: [u32]) -> i32 = "CC_SHA1_Final";
+    fn init256(@ptr mut ctx: [u32]) -> i32 = "CC_SHA256_Init";
+    fn update256(@ptr mut ctx: [u32], @ptr data: [u8], len: u32) -> i32 = "CC_SHA256_Update";
+    fn final256(@ptr mut out: [u8], @ptr mut ctx: [u32]) -> i32 = "CC_SHA256_Final";
+}
+
+priv const O_NOFOLLOW_ANY: i32 = 0x20000000
+priv const CLONE_NOOWNERCOPY: u32 = 2
+priv const RENAME_EXCL: u32 = 4
+priv const RENAME_NOFOLLOW_ANY: u32 = 16
+
+priv fn clone_fd(fd: i32, to: str) needs { std.sys.FsSys } fails { std.os.Errno } {
+    let _ = std.sys.FsSys.fclonefileat(fd, std.os.AT_FDCWD, to, CLONE_NOOWNERCOPY)?
+}
+
+// Only system provenance is expected on ordinary developer files. Let Git
+// recreate anything carrying Finder tags, a resource fork, quarantine, etc.
+priv fn plain(fd: i32) -> bool needs { Darwin } {
+    let names: [u8; 256] = [0; 256]
+    let n = Darwin.attributes(fd, mut names, 0) ?? -1
+    if n == 0 { return true }
+    let provenance = "com.apple.provenance\0"
+    if n != provenance.len().to_i64() { return false }
+    for i in 0..provenance.len() {
+        if names[i] != provenance.byte(i) { return false }
+    }
+    true
+}
+
+// Open once, then inspect and clone that exact descriptor. A donor replaced
+// with a symlink, directory or FIFO must never trigger traversal or a wait.
+priv fn clone_file(from: str, to: str)
+    -> bool needs { Darwin, std.os.Libc, std.sys.FsSys } fails { Problem } {
+    let opened = try std.os.open(from, O_NOFOLLOW_ANY | std.os.O_NONBLOCK, 0)
+    let .Ok(fd) = move opened else { return false }
+    defer std.os.close_quiet(move fd)
+    let stat = fd.fstat() catch { std.os.Errno { .. } => return false }
+    if !(std.sys.stat_meta(stat).kind is .File) || std.sys.stat_flags(stat) != 0 { return false }
+    let raw = fd.borrow().raw_fd()
+    if !plain(raw) { return false }
+    clone_fd(raw, to) catch {
+        std.os.Errno { code } => fail Problem { why: "APFS clone failed (errno $code)" },
+    }
+    true
+}
+
+priv fn exact_files(names: Set<str>, files: Vec<std.sys.DirEntry>) -> bool {
+    if names.len() != files.len() { return false }
+    for file in files {
+        if !(file.kind is .File) || !names.contains(file.name) { return false }
+    }
+    true
+}
+
+// Only flat leaf directories with an exact membership match are eligible.
+// Check both sides of the clone: the source can change under our feet.
+priv fn clone_leaf(from: str, dest: str, entries: Vec<Entry>, ids: Vec<u64>, mode: u16)
+    -> bool needs { Darwin, std.os.Libc, std.sys.FsSys } fails { Problem } {
+    let opened = try std.os.open(from, O_NOFOLLOW_ANY | std.os.o_directory(), 0)
+    let .Ok(fd) = move opened else { return false }
+    let dir = std.os.DirFd.from_raw(std.os.into_raw(move fd))
+    defer dir.close_quiet()
+    let stat = dir.borrow().fstat() catch { std.os.Errno { .. } => return false }
+    if std.sys.stat_flags(stat) != 0 || (std.sys.stat_mode(stat) & 0o7777) != mode
+        || std.sys.stat_nlink(stat) != ids.len() + 2 || !plain(dir.raw_fd()) { return false }
+    let names: Set<str> = Set.new()
+    for id in ids { let _ = names.insert(std.path.file_name(entries[id].path) ?? "") }
+    let files = dir.list_dir() catch { std.os.Errno { .. } => return false }
+    if !exact_files(names, files) { return false }
+    for file in files {
+        let info = dir.fstatat(file.name, std.os.AT_SYMLINK_NOFOLLOW) catch {
+            std.os.Errno { .. } => return false,
+        }
+        if std.sys.stat_flags(info) != 0 || !(std.sys.stat_meta(info).kind is .File) { return false }
+    }
+    clone_fd(dir.raw_fd(), dest) catch { std.os.Errno { .. } => return false }
+    try {
+        let copy = std.os.open(dest, O_NOFOLLOW_ANY | std.os.o_directory(), 0)?
+        defer std.os.close_quiet(move copy)
+        let info = copy.fstat()?
+        let ls = std.os.list_dir_lossless(dest)?
+        if std.sys.stat_flags(info) != 0 || (std.sys.stat_mode(info) & 0o7777) != mode
+            || !plain(copy.borrow().raw_fd()) || !ls.invalid.is_empty() || !exact_files(names, ls.entries) {
+            fail Problem { why: "unexpected content in cloned directory: $dest" }
+        }
+    } catch {
+        std.os.Errno { .. } => fail Problem { why: "cannot inspect cloned directory: $dest" },
+        _ => ?,
+    }
+    true
+}
+
+priv fn publish(from: str, to: str) needs { std.sys.FsSys } fails { Problem } {
+    let _ = std.sys.FsSys.renamex_np(from, to, RENAME_EXCL | RENAME_NOFOLLOW_ANY) catch {
+        std.os.Errno { code } => fail Problem { why: "cannot install $to exclusively (errno $code)" },
+    }
+}

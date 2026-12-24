@@ -1,0 +1,11 @@
+.DS_Store
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/git-sap
+__pycache__/

@@ -1,0 +1,81 @@
+namespace sap
+
+// Model one destination entry. Interference may occur even after we have
+// inspected the empty worktree. The real syscall is exercised separately.
+@derive(Copy, Eq, Hash)
+priv enum Phase { Preparing, Registered, Checked, Complete, Refused, Partial }
+
+@derive(Copy, Eq, Hash)
+priv struct State {
+    phase: Phase = .Preparing,
+    foreign: bool = false,
+    replaced: bool = false,
+    staged: bool = true,
+    verified: bool = false,
+}
+
+@derive(Copy)
+priv enum Step { Register, Inspect, Interfere, Install, Fail }
+
+@derive(Copy)
+priv struct Lifecycle { exclusive: bool }
+
+impl verify.Model<State, Step> for Lifecycle {
+    fn init(_m: Lifecycle, mut out: Vec<State>) {
+        out.push(State {})
+    }
+
+    fn actions(_m: Lifecycle, s: State, mut out: Vec<Step>) {
+        match s.phase {
+            .Preparing => out.push(.Register),
+            .Registered => out.push(.Inspect),
+            .Checked => out.push(.Install),
+            .Complete | .Refused | .Partial => return,
+        }
+        out.push(.Fail)
+        if !s.foreign && !(s.phase is .Preparing) { out.push(.Interfere) }
+    }
+
+    fn step(m: Lifecycle, s: State, a: Step) -> Option<State> {
+        let next = s
+        match a {
+            .Register => {
+                next.verified = true
+                next.phase = .Registered
+            },
+            .Inspect => next.phase = if s.foreign { .Partial } else { .Checked },
+            .Interfere => next.foreign = true,
+            .Install => {
+                if m.exclusive && s.foreign {
+                    next.phase = .Partial
+                } else {
+                    next.replaced = s.foreign
+                    next.phase = .Complete
+                    next.staged = false
+                }
+            },
+            .Fail => {
+                next.phase = if s.phase is .Preparing { .Refused } else { .Partial }
+                next.staged = !(s.phase is .Preparing)
+            },
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Lifecycle, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.replaced { broken.push(verify.FailureId.invariant("install", .Custom("overwrite"))) }
+        if s.phase is .Complete && (!s.verified || s.staged) {
+            broken.push(verify.FailureId.invariant("complete", .Custom("unverified or leaked")))
+        }
+        if (s.phase is .Partial && !s.staged) || (s.phase is .Refused && s.staged) {
+            broken.push(verify.FailureId.invariant("failure", .Custom("wrong cleanup")))
+        }
+    }
+}
+
+test "exclusive install survives a racing writer; ordinary rename does not" {
+    let safe = verify.spec<Lifecycle, State, Step>(Lifecycle { exclusive: true })
+    let unsafe_rename = verify.spec<Lifecycle, State, Step>(Lifecycle { exclusive: false })
+    assert safe.try_explore(.{ name: "sap" }).verdict is .Proved { .. }
+    assert unsafe_rename.try_explore(.{ name: "control" }).verdict is .Violated { .. }
+}

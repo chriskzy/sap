@@ -1,0 +1,254 @@
+namespace sap
+
+priv bundle Checkout = {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals,
+    Darwin, std.sys.FsSys, std.os.Libc, std.tasks.Tasks,
+}
+
+@derive(Copy)
+priv struct Cancelled { code: u8 }
+
+priv fn check_signal(watcher: std.sys.SignalWatcher)
+    needs { std.sys.Signals } fails { Cancelled, std.sys.IoError } {
+    if std.sys.Signals.try_recv(watcher)? is .Some(signal) {
+        fail Cancelled { code: 128 + signal.number().to_u8() }
+    }
+}
+
+priv struct Warming { allowed: bool, command: str }
+
+priv fn check_config(text: str) -> Warming fails { Problem } {
+    let active = false
+    let hook_enabled = true
+    let command = ""
+    let symlinks = true
+    for pair in text.split("\0") {
+        if pair.is_empty() { continue }
+        let fields = pair.split("\n")
+        let key = fields[0]
+        if key == "hook.sap-prewarm.enabled" {
+            hook_enabled = fields.len() == 2 && std.text.eq_ignore_ascii_case(fields[1], "true")
+            continue
+        }
+        if key == "hook.sap-prewarm.command" {
+            command = if fields.len() == 2 { fields[1].clone() } else { "" }
+            continue
+        }
+        // Git still performs the ref transaction, including all its hooks.
+        // Keep delegating checkouts with other configured hook events.
+        if key.starts_with("hook.") && key.ends_with(".event") && fields.len() == 2
+            && fields[1] == "reference-transaction" {
+            if key == "hook.sap-prewarm.event" { active = true }
+            continue
+        }
+        if key == "core.symlinks" {
+            symlinks = fields.len() == 2 && std.text.eq_ignore_ascii_case(fields[1], "true")
+            continue
+        }
+        if key == "core.repositoryformatversion" { continue }
+        if key == "core.eol" && fields.len() == 2 && (fields[1] == "lf" || fields[1] == "native") { continue }
+        if fields.len() == 2 && (key == "core.autocrlf" || key == "core.sparsecheckout"
+            || key == "worktree.guessremote") && std.text.eq_ignore_ascii_case(fields[1], "false") {
+            continue
+        }
+        fail Problem { why: "Git configuration: $key" }
+    }
+    Warming { allowed: symlinks && hook_enabled, command: if active { move command } else { "" } }
+}
+
+priv fn source() -> (Repo, Warming)
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_ATTR_SOURCE"] {
+        if std.sys.Env.var_bytes(name).is_some() { fail Problem { why: "$name is set" } }
+    }
+    let (repo, config) = all {
+        inspect(".")?,
+        capture(git([
+            "config", "--null", "--get-regexp",
+            "^(core\\.(repositoryformatversion|autocrlf|eol|hookspath|sparsecheckout|worktree|symlinks)|hook\\..+\\.event|hook\\.sap-prewarm\\.(command|enabled)|worktree\\.guessremote)$",
+        ]))?,
+    }
+    if std.sys.Fs.exists(repo.hook)? || std.sys.Fs.exists("${repo.admin}/config.worktree")? {
+        fail Problem { why: "post-checkout hook or per-worktree config" }
+    }
+    let warming = check_config(config)?
+    if enabled("SAP_NO_POOL") || enabled("SAP_NO_BULK") || enabled("SAP_NO_CLONE") { warming.allowed = false }
+    (repo, warming)
+}
+
+priv fn preflight(req: Request) -> (Repo, Warming)
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let (repo, warming) = source()?
+    if std.sys.Fs.exists(req.path)? { fail Problem { why: "destination exists" } }
+    let destination = std.sys.Fs.resolve(req.path)?
+    let parent = std.path.parent(destination) ?? "/"
+    if std.sys.Fs.stat(parent)?.dev != std.sys.Fs.stat(repo.admin)?.dev {
+        fail Problem { why: "destination on another volume" }
+    }
+    if req.infer_branch {
+        let name = std.path.file_name(destination) ?? ""
+        let branch = output(git(["show-ref", "--verify", "--quiet", "refs/heads/$name"]))?
+        if exit_code(branch.status) != 1 { fail Problem { why: "existing or ambiguous branch" } }
+    }
+    (repo, warming)
+}
+
+priv fn scratch(repo: Repo) -> Stage needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let (pid, nonce) = std.sys.Fs.temp_seed("sap")
+    let dir = "${repo.admin}/sap-stage-$pid-$nonce"
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    stage_at(repo, dir)
+}
+
+priv fn stage_at(repo: Repo, dir: str) -> Stage needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key != "GIT_INDEX_FILE" { env.push("$key=$value") }
+    }
+    env.push("GIT_INDEX_FILE=$dir/index")
+    Stage { dir: dir.clone(), tree: "$dir/tree", index: "$dir/index", admin: repo.admin.clone(), env }
+}
+
+priv fn discard(stage: Stage) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.remove_tree(stage.dir) catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("sap: retained ${stage.dir}: ${kind.message()}"),
+    }
+}
+
+priv fn release_lock(path: str, fd: std.os.Fd) needs { std.sys.Fs, std.sys.Stdio } {
+    let owner = std.sys.Fs.stat_fd(fd) catch {
+        std.sys.IoError { .. } => return std.sys.Stdio.eprintln("sap: cannot verify ownership of $path"),
+    }
+    let current = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return std.sys.Stdio.eprintln("sap: lost lock $path"),
+    }
+    if owner.file_id() != current.file_id() {
+        std.sys.Stdio.eprintln("sap: lock at $path changed; leaving it alone")
+        return
+    }
+    std.sys.Fs.remove(path) catch {
+        std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("sap: retained $path: ${kind.message()}"),
+    }
+}
+
+// From registration onward we never delegate, reset, or remove a worktree.
+// Check the actual linked checkout and claim its index lock before publishing.
+priv fn install(repo: Repo, stage: Stage, dest: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.FsSys } fails { std.sys.IoError, Problem } {
+    let target = inspect(dest)?
+    let admin_parent = std.path.parent(target.admin) ?? ""
+    if target.root != dest || target.common != repo.common || target.admin == repo.admin
+        || admin_parent != "${repo.common}/worktrees" || target.head != repo.head
+        || !(std.sys.Fs.lstat("$dest/.git")?.kind is .File) {
+        fail Problem { why: "registered checkout or HEAD changed during preparation" }
+    }
+    let link = std.sys.Fs.read_text("${target.admin}/gitdir") catch {
+        std.Malformed { .. } => fail Problem { why: "invalid worktree backlink" },
+        _ => ?,
+    }
+    let path = one_line(link)?
+    let back = if path.starts_with("/") { path } else { "${target.admin}/$path" }
+    if std.sys.Fs.resolve(back)? != "$dest/.git" {
+        fail Problem { why: "worktree registration points elsewhere" }
+    }
+    let index = "${target.admin}/index"
+    let lock = "$index.lock"
+    let fd = std.sys.Fs.open(lock, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    defer release_lock(lock, fd)
+    if std.sys.Fs.exists(index)? { fail Problem { why: "another process created $index" } }
+    let contents = std.sys.Fs.list_lossless(dest)?
+    if !contents.invalid.is_empty() || contents.entries.len() != 1 || contents.entries[0].name != ".git" {
+        fail Problem { why: "another process populated $dest" }
+    }
+    for entry in std.sys.Fs.list(stage.tree)? {
+        publish("${stage.tree}/${entry.name}", "$dest/${entry.name}")?
+    }
+    publish(stage.index, index)?
+}
+
+priv fn registered(repo: Repo, stage: Stage, dest: str, args: Vec<str>, counts: Counts, mut timings: Timer)
+    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.FsSys }
+    fails { std.sys.IoError, Problem } {
+    let status = worktree("add", args, true)?
+    mark(mut timings, "register")
+    if status != 0 {
+        if std.sys.Fs.exists("$dest/.git")? {
+            fail Problem { why: "Git failed during registration" }
+        }
+        discard(stage)
+        return status
+    }
+    install(repo, stage, dest)?
+    discard(stage)
+    mark(mut timings, "install")
+    trace("APFS: ${counts.shared} cloned, ${counts.total - counts.shared} written by Git (attempted ${counts.bulk} in flat directories)")
+    0
+}
+
+priv fn create(req: Request, args: Vec<str>, watcher: std.sys.SignalWatcher)
+    -> u8 needs { Checkout }
+    fails { std.sys.IoError, Problem, Cancelled } {
+    let timings = timer(enabled("SAP_PROFILE"))
+    let (repo, warming) = preflight(req)?
+    let dest = std.sys.Fs.resolve(req.path)?
+    let watched = matching_branch(repo, warming)
+    let stage = scratch(repo)?
+    mark(mut timings, "preflight")
+    let counts = try {
+        let spare: Option<(Stage, Counts)> = if watched.is_empty() { .None } else { take_spare(repo, stage, mut timings) }
+        let ready = match move spare {
+            .Some((claimed, counts)) => {
+                stage = move claimed
+                counts
+            },
+            .None => prepare(repo, stage, watcher, mut timings, false)?,
+        }
+        check_signal(watcher)?
+        ready
+    } catch {
+        e => {
+            discard(stage)
+            fail e
+        },
+    }
+    // Handle every failure here. An error escaping this boundary would
+    // allow a second `worktree add` against a possibly registered path.
+    let status = registered(repo, stage, dest, args, counts, mut timings) catch {
+        Problem { why } => {
+            std.sys.Stdio.eprintln("sap: $why. Inspect $dest and ${stage.dir} before retrying.")
+            1
+        },
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("sap: $path: ${kind.message()}. Inspect $dest and ${stage.dir} before retrying.")
+            1
+        },
+    }
+    if status == 0 && !watched.is_empty() { replenish(watched) }
+    status
+}
+
+priv fn attempt(req: Request, args: Vec<str>)
+    -> Option<u8> needs { Checkout }
+    fails { std.sys.IoError } {
+    let watcher = std.sys.Signals.open([.Int, .Hup, .Term])?
+    defer watcher.close()?
+    let outcome: Option<u8> = try {
+        .Some(create(req, args, watcher)?)
+    } catch {
+        Cancelled { code } => return .Some(code),
+        Problem { why } => {
+            trace("git worktree add ($why)")
+            .None
+        },
+        std.sys.IoError { path, kind } => {
+            trace("git worktree add ($path: ${kind.message()})")
+            .None
+        },
+    }
+    if std.sys.Signals.try_recv(watcher)? is .Some(signal) {
+        if outcome is .Some(0) { std.sys.Stdio.eprintln("sap: worktree complete at ${req.path}") }
+        return .Some(128 + signal.number().to_u8())
+    }
+    outcome
+}
