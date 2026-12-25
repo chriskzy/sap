@@ -1,0 +1,111 @@
+namespace tools
+
+// Counts describe one creation. Timings are accumulated across the whole batch.
+@derive(std.Eq)
+priv struct Backend {
+    name: str
+    counts: Map<str, u64> = Map.new()
+    reason: str = ""
+}
+
+priv struct Trace {
+    backend: Backend
+    phases: Map<str, f64> = Map.new()
+}
+
+priv fn number(raw: str) -> u64 fails { Fault } {
+    std.num.parse_u64(raw) catch { _ => fail Fault { why: "invalid trace count: $raw" } }
+}
+
+priv fn sap_trace(lines: Vec<str>) -> Trace fails { Fault } {
+    let result = Trace { backend: .{ name: "apfs" } }
+    for line in lines {
+        let fields = line.split(" ")
+        if line.starts_with("sap: APFS: ") && fields.len() >= 10 {
+            result.backend.counts.insert("verified", number(fields[2])?)
+            result.backend.counts.insert("git_written", number(fields[4])?)
+            result.backend.counts.insert("bulk_candidates", number(fields[9])?)
+        } else if line.starts_with("sap: time ") && fields.len() == 5 {
+            result.phases.insert(fields[2].clone(), number(fields[3])?.to_f64() / 1000.0)
+        }
+    }
+    if result.backend.counts.is_empty() { fail Fault { why: "missing Sap checkout counts" } }
+    result
+}
+
+priv fn twig_trace(lines: Vec<str>) -> Trace fails { Fault } {
+    let result = Trace { backend: .{ name: "apfs" } }
+    for line in lines {
+        let fields = line.split(" ")
+        for i in 1..fields.len() {
+            let prev = fields[i - 1].clone()
+            match fields[i] {
+                "verified" => if i > 1 && fields[i-2] == "checkout:" {
+                    result.backend.counts.insert("verified", number(prev)?)
+                },
+                "Git-written" => result.backend.counts.insert("git_written", number(prev)?),
+                "clones:" => if prev == "directory" && i + 1 < fields.len() {
+                    result.backend.counts.insert("directory_clones", number(fields[i+1])?)
+                },
+                "Git" => if line.contains("Git hash workers") && i + 2 < fields.len() && fields[i+1] == "hash" {
+                    result.backend.counts.insert("hash_workers", number(prev)?)
+                },
+                "snapshot" | "verification/repair" | "total" => if line.contains("raw verification/repair") && i + 1 < fields.len() {
+                    let value = fields[i+1].split("s")
+                    let seconds = std.num.parse_f64(value[0]) catch { _ => fail Fault { why: "invalid Twig timings: $line" } }
+                    let key = match fields[i] { "snapshot" => "snapshot", "total" => "prepare", _ => "verify" }
+                    result.phases.insert(key.clone(), seconds * 1000.0)
+                },
+                _ => {},
+            }
+        }
+    }
+    if result.phases.len() != 3 { fail Fault { why: "missing Twig preparation timings" } }
+    result
+}
+
+priv fn trace(tool: str, log: str) -> Trace fails { Fault } {
+    if tool == "git" { return Trace { backend: .{ name: "git" } } }
+    let lines = log.lines()
+    if tool == "sap" && log.contains("sap: APFS: ") { return sap_trace(lines)? }
+    if tool == "twig" && log.contains("CoW: verified tracked files") { return twig_trace(lines)? }
+    for line in lines {
+        if line.contains("worktree add (") || line.contains("stock Git:") {
+            return Trace { backend: .{ name: "fallback", reason: line.clone() } }
+        }
+    }
+    fail Fault { why: "$tool: no backend diagnostic: $log" }
+}
+
+priv fn rounded(value: f64) -> f64 { (value * 1000.0).round_ties_even() / 1000.0 }
+
+// Preserve individual, potentially overlapping Git durations. Twig may stop a
+// long-running cat-file process before it writes an exit event.
+priv fn git_times(data: str) -> Map<str, Vec<Option<f64>>> fails { Fault, std.json.Bad } {
+    let starts = Set.new<str>()
+    let names = Map.new<str, str>()
+    let times = Map.new<str, f64>()
+    for line in data.lines() {
+        if line.is_empty() { continue }
+        let event = std.json.Cursor.new(line)
+        let sid = event.field("sid")?.as_str()?
+        match event.field("event")?.as_str()? {
+            "start" => { let _ = starts.insert(sid.clone()) },
+            "cmd_name" => names.insert(sid.clone(), event.field("name")?.as_str()?),
+            "exit" => times.insert(sid.clone(), rounded(event.field("t_abs")?.as_f64()? * 1000.0)),
+            _ => {},
+        }
+    }
+    if starts.len() == 0 || starts.len() != names.len() { fail Fault { why: "incomplete Git Trace2 log" } }
+    let commands = Map.new<str, Vec<Option<f64>>>()
+    for sid in names.keys_view() {
+        let name = names.get(sid) ?? ""
+        if !starts.contains(sid) || (!times.contains(sid) && name != "cat-file") {
+            fail Fault { why: "incomplete Trace2 events for $name" }
+        }
+        let i = commands.ensure(name.clone(), [])
+        let rows = commands.values_view_mut()
+        rows[i].push(times.get_cloned(sid))
+    }
+    commands
+}

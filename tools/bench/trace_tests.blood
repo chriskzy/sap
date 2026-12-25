@@ -1,0 +1,35 @@
+namespace tools
+
+test "checkout traces separate verification, fallback and elapsed phases" {
+    let sap = trace("sap", "sap: time flat-dir 715 us\nsap: APFS: 4 cloned, 1 written by Git (attempted 4 in flat directories)\n")?
+    assert sap.backend.counts.get("verified")? == 4
+    assert sap.backend.counts.get("git_written")? == 1
+    assert sap.backend.counts.get("bulk_candidates")? == 4
+    assert sap.phases.get("flat-dir")? == 0.715
+    let twig = trace("twig", r#"git-twig: checkout: 4 verified file clones, 1 Git-written paths
+git-twig: APFS directory clones: 2
+git-twig: raw verification: 3 Git hash workers, 1200 bytes
+git-twig: native preparation: snapshot 0.012s; raw verification/repair 0.023s; total 0.050s
+git-twig: APFS CoW: verified tracked files"#)?
+    assert twig.backend.counts.get("verified")? == 4
+    assert twig.backend.counts.get("git_written")? == 1
+    assert twig.backend.counts.get("directory_clones")? == 2
+    assert twig.backend.counts.get("hash_workers")? == 3
+    assert twig.phases.get("prepare")? == 50.0
+    assert trace("sap", "sap: git worktree add (filter)")?.backend.name == "fallback"
+    assert (try trace("twig", "no evidence")).is_err()
+}
+
+test "Trace2 keeps overlapping calls and accounts for a terminated cat-file" {
+    let events = r#"{"event":"start","sid":"a"}
+{"event":"cmd_name","sid":"a","name":"cat-file"}
+{"event":"start","sid":"b"}
+{"event":"cmd_name","sid":"b","name":"cat-file"}
+{"event":"exit","sid":"b","t_abs":0.012345}"#
+    let times = git_times(events)?
+    let values = times.get("cat-file")?
+    assert values.len() == 2
+    assert values[0].is_none() && values[1] == .Some(12.345)
+    let incomplete: Option<Map<str, Vec<Option<f64>>>> = try git_times(events.replace("cat-file", "add"))
+    assert incomplete.is_none()
+}
