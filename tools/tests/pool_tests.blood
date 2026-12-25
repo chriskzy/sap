@@ -1,0 +1,283 @@
+namespace tools
+
+test "prewarming is opt-in, private and single use" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-private-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["config", "sap.poolSize", "3"])?
+        let config = "${r.dir}/.git/config"
+        let before_config = text(config)?
+        let first = r.at("${r.dir}/dir").native(["-b", "first"])?
+        assert !first.contains("pool worker") && !first.contains("prewarmed checkout")
+        assert !std.sys.Fs.exists("${r.dir}/.git/sap-pool-v1")?
+        // Git versions differ on the exit status of an empty hook list.
+        let hooks = std.sys.Process.run_status(r.command("git", ["hook", "list", "reference-transaction"]))?
+        assert hooks.status is .Code { code: 0 } || hooks.status is .Code { code: 1 }
+        assert !hooks.stdout.contains("sap-prewarm")
+        let _ = r.at("${r.dir}/dir").git(["sap", "warm", "main"])?
+        let pool = warm(r)?
+        assert r.git(["hook", "list", "reference-transaction"])?.split("sap-prewarm").len() == 2
+        assert std.sys.Fs.stat(pool)?.mode & 0o777 == 0o700
+        assert matching(pool, "slot-")?.len() == 1
+        assert r.git(["sap", "list", "--porcelain"])?.split("worktree ").len() == 3
+        let original = "${r.dir}-first"
+        put("$original/file", "unfinished\n")?
+        let index = std.sys.Fs.read("${r.dir}/.git/index")?
+        let tree = "$pool/slot-0/tree"
+        for i in 2..5 {
+            let before = std.sys.Fs.stat("$tree/keep")?.inode
+            let log = r.native(["-d", "../wt$i"])?
+            assert log.contains("prewarmed checkout")
+            let wt = tmp.join("wt$i")?
+            assert std.sys.Fs.stat("$wt/keep")?.inode == before
+            assert text("$wt/file")? == "one\n"
+            assert r.at(wt).git(["status", "--porcelain"])?.is_empty()
+            wait_for_workers(log)?
+            assert matching(pool, "slot-")?.len() == 1
+            assert std.sys.Fs.exists("$pool/slot-0/ready")?
+            assert std.sys.Fs.stat("$tree/keep")?.inode != before
+        }
+        assert std.sys.Fs.read("${r.dir}/.git/index")? == index
+        let _ = r.reject(["sap", "remove", original.clone()])?
+        assert text("$original/file")? == "unfinished\n"
+        let _ = r.at(original).git(["sap", "cool"])?
+        assert text(config)? == before_config
+        assert !std.sys.Fs.exists(pool)?
+        assert text("$original/file")? == "unfinished\n"
+    }
+}
+
+test "a damaged spare cannot transfer edits, extras, ignored files or attributes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-damage-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        let slot = "$pool/slot-0"
+        let tree = "$slot/tree"
+        for change in ["edit", "extra", "ignored", "symlink", "empty", "index", "mode", "tag"] {
+            match change {
+                "edit" => {
+                    let old = std.sys.Fs.stat("$tree/file")?.modified
+                    put("$tree/file", "two\n")?
+                    std.sys.Fs.set_times("$tree/file", .At { value: old }, .At { value: old })?
+                },
+                "extra" => put("$tree/dir/new", "extra")?,
+                "ignored" => {
+                    std.sys.Fs.make_dir_all("$tree/cache")?
+                    put("$tree/cache/.env", "private")?
+                },
+                "symlink" => {
+                    std.sys.Fs.remove_tree("$tree/dir")?
+                    std.sys.Fs.symlink("${r.dir}/dir", "$tree/dir")?
+                },
+                "empty" => std.sys.Fs.make_dir_all("$tree/dir/new")?,
+                "index" => put("$slot/index", "bad")?,
+                "mode" => chmod("$tree/keep", if std.sys.Fs.stat("$tree/keep")?.mode & 4 != 0 { 0o600 } else { 0o644 })?,
+                _ => tag(r, "$tree/keep")?,
+            }
+            let log = r.native(["-d", "../$change"])?
+            wait_for_workers(log)?
+            assert log.contains("discarding spare") && !log.contains("prewarmed checkout")
+            let wt = tmp.join(change)?
+            assert contents(wt)? == contents(r.dir)?
+            assert !std.sys.Fs.exists("$wt/dir/new")?
+            assert std.sys.Fs.stat("$wt/dir")?.kind is .Dir
+            assert untagged(r, "$wt/keep")?
+        }
+    }
+}
+
+test "spares follow the branch, checkout attributes and hooks regardless of age" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-age-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        let slot = "$pool/slot-0"
+        let old = std.sys.FileTime.At { value: .{ ns: 1_000_000_000 } }
+        std.sys.Fs.set_times("$slot/ready", old, old)?
+        let aged = r.native(["-d", "../aged"])?
+        wait_for_workers(aged)?
+        assert aged.contains("prewarmed checkout")
+        put("${r.dir}/file", "new\n")?
+        r.commit()?
+        wait_for_tip(r, pool)?
+        assert text("$slot/tree/file")? == "new\n"
+        let fresh = r.native(["-d", "../next"])?
+        wait_for_workers(fresh)?
+        assert fresh.contains("prewarmed checkout")
+        assert text(tmp.join("next/file")?)? == "new\n"
+        put("${r.dir}/.git/info/attributes", "file text eol=crlf\n")?
+        let converted = r.native(["-d", "../converted"])?
+        wait_for_workers(converted)?
+        assert converted.contains("changed checkout attributes")
+        assert text(tmp.join("converted/file")?)? == "new\r\n"
+        let hit = r.native(["-d", "../hit"])?
+        wait_for_workers(hit)?
+        assert hit.contains("prewarmed checkout")
+        compare(r, tmp.join("hit")?)?
+        script("${r.dir}/.git/hooks/post-checkout", "touch hook-ran")?
+        assert !r.trace(["sap", "new", "-d", "../fallback"])?.contains("pool worker")
+        assert std.sys.Fs.exists(tmp.join("fallback/hook-ran")?)?
+        assert std.sys.Fs.exists("$slot/ready")?
+    }
+}
+
+test "linked SHA-256 worktrees share spares only under matching permissions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-shared-")?
+        defer tmp.close()?
+        let r = seed(tmp.path(), "sha256")?
+        let pool = warm(r)?
+        wait_for_workers(r.native(["-d", "../first"])?)?
+        let hit = r.at(tmp.join("first")?).native(["-b", "linked", "../second"])?
+        wait_for_workers(hit)?
+        assert hit.contains("prewarmed checkout")
+        compare(r, tmp.join("second")?)?
+        let private = std.sys.Fs.stat("$pool/slot-0/tree")?.mode & 0o777 == 0o700
+        let changed = masked(r, if private { "022" } else { "077" }, "../private")?
+        wait_for_workers(changed)?
+        assert changed.contains("different permissions")
+        let mode = std.sys.Fs.stat(tmp.join("private/keep")?)?.mode & 0o777
+        assert mode == (if private { 0o644 } else { 0o600 })
+    }
+}
+
+// Each frame owns one child. Launch all four before reaping any of them,
+// regardless of how many worker threads the test runner has available.
+priv fn claim(r: Run, i: u64, mut logs: Vec<str>)
+    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    if i == 4 { return }
+    let cmd = r.command("git", ["sap", "new", "-d", "../wt$i"])
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    claim(r, i + 1, mut logs) catch {
+        e => {
+            child.abort()
+            fail e
+        },
+    }
+    let out = child.close()?
+    if !(out.status is .Code { code: 0 }) { fail Fault { why: out.stderr } }
+    logs.push(out.stderr)
+}
+
+test "four competing claims finish while the refill lock is held" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-race-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        assert matching(pool, "slot-")?.len() == 1
+        let spare = std.sys.Fs.stat("$pool/slot-0/tree/keep")?.inode
+        let logs: Vec<str> = []
+        std.sys.Fs.with_lock("$pool/worker.lock", .Exclusive) {
+            claim(r, 0, mut logs)?
+            assert matching(pool, "slot-")?.is_empty()
+        }?
+        let hits = 0u64
+        for log in logs {
+            if log.contains("prewarmed checkout") { hits += 1 }
+            wait_for_workers(log)?
+        }
+        assert hits == 1
+        assert matching(pool, "slot-")?.len() == 1
+        assert std.sys.Fs.exists("$pool/slot-0/ready")?
+        let inodes = Set.new<u64>()
+        for i in 0..4 {
+            let _ = inodes.insert(std.sys.Fs.stat(tmp.join("wt$i/keep")?)?.inode)
+        }
+        assert inodes.len() == 4 && inodes.contains(spare)
+        put(tmp.join("wt0/keep")?, "mine")?
+        for i in 1..4 { assert digest(tmp.join("wt$i/keep")?)? == digest("${r.dir}/keep")? }
+    }
+}
+
+test "bypassing and disabling the pool leave claimed worktrees alone" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-bypass-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        wait_for_workers(r.native(["-d", "../first"])?)?
+        for flag in ["SAP_NO_POOL", "SAP_NO_BULK"] {
+            let off = r.clone()
+            off.env.insert(flag.clone(), "1")
+            let log = off.native(["-d", "../$flag"])?
+            assert !log.contains("prewarmed checkout") && !log.contains("pool worker")
+            assert matching(pool, "slot-")?.len() == 1
+        }
+        let _ = r.git(["sap", "cool"])?
+        let _ = r.git(["sap", "cool"])?
+        let disabled = r.native(["-d", "../disabled"])?
+        assert !disabled.contains("prewarmed checkout") && !disabled.contains("pool worker")
+        assert !std.sys.Fs.exists(pool)?
+        assert contents(tmp.join("first")?)? == contents(r.dir)?
+    }
+}
+
+test "warm and cool refuse symlinked and unowned storage" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-unowned-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = "${r.dir}/.git/sap-pool-v1"
+        let outside = tmp.join("outside")?
+        std.sys.Fs.create_dir_mode(outside, 0o700)?
+        put("$outside/building", "mine")?
+        std.sys.Fs.symlink(outside, pool)?
+        let _ = r.reject(["sap", "warm", "main"])?
+        let _ = r.reject(["sap", "cool"])?
+        assert std.sys.Fs.list(outside)?.len() == 1
+        std.sys.Fs.remove(pool)?
+        std.sys.Fs.rename(outside, pool)?
+        let _ = r.reject(["sap", "warm", "main"])?
+        let _ = r.reject(["sap", "cool"])?
+        assert text("$pool/building")? == "mine"
+        assert !std.sys.Fs.exists("$pool/owner")?
+    }
+}
+
+test "the next foreground checkout repairs an interrupted refill" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-killed-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        // Keep the wrapper installed until the detached helper reaches Git.
+        let body = r#"case "${GIT_INDEX_FILE-}" in
+    */sap-pool-v1/building-*/index) kill -KILL "$PPID"; exit 1 ;;
+esac"#
+        let out = intercept(r, tmp.path(), body, "../first", .Refill)?
+        assert out.status is .Code { code: 0 }
+        assert matching(pool, "building-")?.len() == 1
+        assert matching(pool, "slot-")?.is_empty()
+        let retry = r.native(["-d", "../retry"])?
+        wait_for_workers(retry)?
+        assert !retry.contains("prewarmed checkout")
+        assert matching(pool, "building-")?.is_empty()
+        let hit = r.native(["-d", "../hit"])?
+        wait_for_workers(hit)?
+        assert hit.contains("prewarmed checkout")
+        assert contents(tmp.join("first")?)? == contents(r.dir)?
+    }
+}
+
+test "a registration conflict retains the claimed private stage" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-conflict-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        wait_for_workers(r.native(["-d", "../first"])?)?
+        let log = after_registration(r, tmp.path(), OCCUPY_INDEX)?
+        assert log.contains("prewarmed checkout") && log.contains("Inspect")
+        assert !log.contains("pool worker")
+        assert matching(pool, "slot-")?.is_empty()
+        assert !std.sys.Fs.exists(tmp.join("wt/keep")?)?
+        let stages = matching("${r.dir}/.git", "sap-stage-")?
+        assert stages.len() == 1
+        assert digest("${stages[0]}/claimed/tree/keep")? == digest("${r.dir}/keep")?
+    }
+}

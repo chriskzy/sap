@@ -1,20 +1,20 @@
 namespace tools
 
-priv fn tag(r: Run, path: str) needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+priv fn tag(r: Run, path: str) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     let _ = execute(r.command("/usr/bin/xattr", ["-w", "com.example.sap", "private", path.clone()]))?
 }
 
-priv fn untagged(r: Run, path: str) -> bool needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+priv fn untagged(r: Run, path: str) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     !execute(r.command("/usr/bin/xattr", [path.clone()]))?.stdout.contains("com.example.sap")
 }
 
-priv fn fifo(r: Run, path: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Fault } {
+priv fn fifo(r: Run, path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     std.sys.Fs.remove(path)?
     let _ = execute(r.command("/usr/bin/mkfifo", [path.clone()]))?
 }
 
 // Set umask in a child so concurrent tests cannot observe a changed mask.
-priv fn masked(r: Run, mask: str, dest: str) -> str needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+priv fn masked(r: Run, mask: str, dest: str) -> str needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     let cmd = r.command("/bin/sh", ["-c", r#"umask "$1" && exec git sap new -d "$2""#,
         "sh", mask.clone(), dest.clone()])
     execute(cmd)?.stderr

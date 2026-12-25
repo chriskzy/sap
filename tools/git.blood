@@ -54,26 +54,29 @@ pub fn Run.command(r: Run, program: str, move args: Vec<str>) -> std.sys.Command
 }
 
 priv fn execute(cmd: std.sys.Command, expect_failure: bool = false) -> std.sys.Output
-    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     let out = std.sys.Process.run_status(cmd)?
     if out.timed_out || !(out.status is .Code) || (out.status is .Code { code: 0 }) == expect_failure {
         let args = std.text.join(cmd.args, " ")
-        fail Fault { why: "${cmd.program} $args in ${cmd.cwd}: ${out.stderr}" }
+        let why = "${cmd.program} $args in ${cmd.cwd}: ${out.stderr}"
+        // The native test runner prints only the error tag for custom failures.
+        std.sys.Stdio.eprintln(why)
+        fail Fault { why }
     }
     out
 }
 
 pub fn Run.git(r: Run, move args: Vec<str>) -> str
-    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     execute(r.command("git", move args))?.stdout
 }
 
 pub fn Run.trace(r: Run, move args: Vec<str>) -> str
-    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     execute(r.command("git", move args))?.stderr
 }
 
 pub fn Run.rev(r: Run, spec: str = "HEAD") -> str
-    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     r.git(["rev-parse", "--verify", spec.clone()])?.trim()
 }

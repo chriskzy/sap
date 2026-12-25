@@ -1,7 +1,7 @@
 namespace tools
 
 priv fn warm(r: Run, branch: str = "main") -> str
-    needs { std.sys.Process, std.sys.Fs } fails { Fault, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { Fault, std.sys.IoError } {
     let _ = r.git(["sap", "warm", branch.clone()])?
     let pool = "${r.dir}/.git/sap-pool-v1"
     if !std.sys.Fs.exists("$pool/slot-0/ready")? { fail Fault { why: "missing initial spare" } }
@@ -9,7 +9,7 @@ priv fn warm(r: Run, branch: str = "main") -> str
 }
 
 priv fn wait_for_tip(r: Run, pool: str, branch: str = "main")
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     let tip = r.rev("refs/heads/$branch")?
     let deadline = std.sys.Clock.now() + 10_000_000_000
     while std.sys.Clock.now() < deadline {

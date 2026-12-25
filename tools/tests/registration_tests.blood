@@ -1,9 +1,12 @@
 namespace tools
 
+@derive(Copy)
+priv enum Intercept { Foreground, Refill }
+
 // Only the child Sap gets the wrapper. Always exec the real Git after the
 // selected fault, unless that invocation has already run to completion.
-priv fn intercept(r: Run, base: str, body: str, dest: str = "../wt") -> std.sys.Output
-    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process }
+priv fn intercept(r: Run, base: str, body: str, dest: str = "../wt", until: Intercept = .Foreground) -> std.sys.Output
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock }
     fails { std.sys.IoError, std.os.Errno, Fault } {
     let wrapper = "$base/git"
     let tail = r#"exec "$REAL_GIT" "$@""#
@@ -15,11 +18,13 @@ priv fn intercept(r: Run, base: str, body: str, dest: str = "../wt") -> std.sys.
     child.env.insert("REAL_GIT", git.clone())
     child.env.insert("PATH", "$base:$path")
     let binary = std.sys.Fs.resolve("../git-sap")?
-    std.sys.Process.run_status(child.command(binary, ["new", "-d", dest.clone()]))?
+    let out = std.sys.Process.run_status(child.command(binary, ["new", "-d", dest.clone()]))?
+    if until is .Refill { wait_for_workers(out.stderr)? }
+    out
 }
 
 priv fn after_registration(r: Run, base: str, body: str) -> str
-    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.r#test.Asserts }
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.r#test.Asserts }
     fails { std.sys.IoError, std.os.Errno, Fault } {
     let start = r#"if [ "$1" = worktree ] && [ "$2" = add ]; then
     "$REAL_GIT" "$@""#

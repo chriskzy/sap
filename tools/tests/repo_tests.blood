@@ -24,13 +24,13 @@ priv fn matching(dir: str, prefix: str) -> Vec<str> needs { std.sys.Fs } fails {
     ["$dir/${e.name}" for e in std.sys.Fs.list(dir)? if e.name.starts_with(prefix)]
 }
 
-pub fn Run.commit(r: Run) needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+pub fn Run.commit(r: Run) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     let _ = r.git(["add", "-A"])?
     let _ = r.git(["commit", "-qm", "snapshot"])?
 }
 
 priv fn seed(base: str, format: str = "sha1") -> Run
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc }
     fails { std.sys.IoError, Fault, std.os.Errno } {
     let dir = "$base/original repo"
     std.sys.Fs.make_dir_all("$dir/dir")?
@@ -46,12 +46,12 @@ priv fn seed(base: str, format: str = "sha1") -> Run
 }
 
 pub fn Run.reject(r: Run, move args: Vec<str>) -> str
-    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
     execute(r.command("git", move args), true)?.stderr
 }
 
 pub fn Run.native(r: Run, move args: Vec<str>) -> str
-    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, Fault } {
     let argv: Vec<str> = ["sap", "new"]
     argv.append_move(move args)
     let log = r.trace(move argv)?
@@ -62,7 +62,7 @@ pub fn Run.native(r: Run, move args: Vec<str>) -> str
 }
 
 priv fn compare(r: Run, target: str)
-    needs { std.sys.Fs, std.sys.Process, std.r#test.Asserts } fails { std.sys.IoError, Fault } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.r#test.Asserts } fails { std.sys.IoError, Fault } {
     let base = "${r.dir}/../baseline"
     let _ = r.git(["worktree", "add", "--detach", base.clone(), "HEAD"])?
     assert contents(target)? == contents(base)?
