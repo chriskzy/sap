@@ -134,9 +134,22 @@ test "only unconverted text can share after a raw comparison" {
     assert !p.text.contains("c")
     assert (try conversions("x\0filter\0lfs\0")).is_err()
     assert (try conversions("x\0eol\0")).is_err()
+    assert (try conversions("x\0eol\0lf")).is_err()
     assert (try check_config("core.autocrlf\ntrue\0")).is_err()
     assert (try check_config("core.sparsecheckout\ntrue\0")).is_err()
     assert check_config("core.autocrlf\nfalse\0")?.command.is_empty()
+}
+
+test "attribute paths outlive the NUL-delimited Git response" {
+    let path = "nested/long name with a newline\nand λ"
+    let attrs = ""
+    for i in 0..16 { attrs.push("$path/$i\0text\0auto\0$path/$i\0ident\0set\0") }
+    let policy = conversions(attrs)?
+    attrs.clear()
+    for i in 0..16 {
+        assert policy.text.contains("$path/$i")
+        assert policy.checkout.contains("$path/$i")
+    }
 }
 
 test "only a configured Sap ref hook can enable prewarming" {

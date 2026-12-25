@@ -8,7 +8,7 @@ priv struct Policy {
 }
 
 priv fn conversions(text: str) -> Policy fails { Problem } {
-    let fields = text.split("\0")
+    let fields = text.split_views("\0")
     let policy = Policy { text: Set.new(), checkout: Set.new() }
     if fields.len() % 3 != 1 || !fields[fields.len() - 1].is_empty() {
         fail Problem { why: "invalid Git attribute response" }
@@ -18,11 +18,9 @@ priv fn conversions(text: str) -> Policy fails { Problem } {
         let value = fields[3 * i + 2]
         match fields[3 * i + 1] {
             "filter" => fail Problem { why: "checkout filter" },
-            "text" => {
-                if value != "unset" { let _ = policy.text.insert(path.clone()) }
-            },
-            "eol" if value == "lf" => { let _ = policy.text.insert(path.clone()) },
-            "eol" | "crlf" | "ident" | "working-tree-encoding" => { let _ = policy.checkout.insert(path.clone()) },
+            "text" if value != "unset" => { let _ = policy.text.insert(path.to_owned()) },
+            "eol" if value == "lf" => { let _ = policy.text.insert(path.to_owned()) },
+            "eol" | "crlf" | "ident" | "working-tree-encoding" => { let _ = policy.checkout.insert(path.to_owned()) },
             _ => {},
         }
     }
