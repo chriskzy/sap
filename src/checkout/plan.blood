@@ -12,8 +12,8 @@ priv fn ancestors(root: str, groups: Map<str, Vec<u64>>) -> Set<str>
         for i in 0..bytes.len() {
             if bytes[i] != '/' { continue }
             if levels.len() == depth { levels.push([]) }
-            let path = dir[0..i].clone()
-            if parents.insert(path.clone()) { levels[depth].push("$root/$path") }
+            let path = dir[0..i]
+            if parents.insert_str_view(path) { levels[depth].push("$root/$path") }
             depth += 1
         }
     }
@@ -34,11 +34,12 @@ priv fn plan(repo: Repo, stage: Stage, entries: Vec<Entry>, policy: Policy, mask
     let groups: Map<str, Vec<u64>> = Map.new()
     for i in 0..entries.len() {
         let path: view str = entries[i].path
-        let base = std.path.file_name(path) ?? ""
+        let base = std.path.file_name_view(path) ?? ""
         if entries[i].mode == 0 || std.text.eq_ignore_ascii_case(base, ".gitattributes")
             || policy.checkout.contains(path) { continue }
-        let dir = std.path.parent(path) ?? ""
-        groups.push_entry(move dir, i)
+        let dir = std.path.parent_view(path) ?? ""
+        let group = groups.ensure_str(dir, [])
+        groups.push_at(group, i)
     }
     let parents = ancestors(stage.tree, groups)?
     let groups_list = groups.into_entries()
