@@ -38,14 +38,17 @@ priv fn worktree(action: str, args: Vec<str>, register: bool)
 // Let the hook discover the repository from its working directory instead.
 priv fn post_checkout(dest: str, commit: str)
     -> u8 needs { std.sys.Process } fails { std.sys.IoError, Problem } {
-    let path = one_line(capture(git([
+    let output = capture(git([
         "-C", dest.clone(), "rev-parse", "--path-format=absolute", "--git-path", "hooks/post-checkout",
-    ]))?)?
+    ]))?
+    // A hook directory may itself contain a newline.
+    let path = output.strip_suffix("\n") ?? ""
+    if !path.starts_with("/") { fail Problem { why: "invalid hook path" } }
     let cmd = std.sys.command("/bin/sh")
     cmd.cwd = dest.clone()
     cmd.args = [
-        "-c", r#"if test -x "$1"; then exec "$@" </dev/null >&2; fi"#,
-        "sap", path.clone(), std.text.repeat("0", commit.len()), commit.clone(), "1",
+        "-c", r#"if test -x "$1"; then export GIT_PREFIX=; exec "$@" </dev/null >&2; fi"#,
+        "sap", move path, std.text.repeat("0", commit.len()), commit.clone(), "1",
     ]
     foreground(cmd)?
 }

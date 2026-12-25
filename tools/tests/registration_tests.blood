@@ -134,12 +134,13 @@ test "a failing post-checkout hook sees the installed revision and runs once" {
         let base = r.rev()?
         put("${r.dir}/later", "only on HEAD")?
         r.commit()?
-        let hooks = tmp.join("custom hooks")?
+        let hooks = tmp.join("custom\nhooks")?
         std.sys.Fs.make_dir_all(hooks)?
         let _ = r.git(["config", "core.hooksPath", hooks.clone()])?
         script("$hooks/post-checkout", r#"set -eu
 test -f keep
 test -z "${GIT_DIR+x}"
+test "$GIT_PREFIX" = ""
 test ! -e later
 test ! -e "$(git rev-parse --git-path index.lock)"
 test -z "$(git status --porcelain)"
