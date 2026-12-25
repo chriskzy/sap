@@ -30,11 +30,11 @@ priv fn worktree(action: str, args: Vec<str>, register: bool)
 }
 
 priv fn one_line(text: str) -> str fails { Problem } {
-    let fields = text.split("\n")
-    if fields.len() != 2 || !fields[1].is_empty() || fields[0].is_empty() {
+    let line = text.strip_suffix("\n") ?? ""
+    if line.is_empty() || line.contains("\n") {
         fail Problem { why: "expected one line from Git" }
     }
-    fields[0].clone()
+    line
 }
 
 // Don't let lossy decoding silently change a filename. Non-UTF-8 inventories
@@ -46,14 +46,18 @@ priv fn output(cmd: std.sys.Command) -> std.sys.BytesOutput
     result
 }
 
+priv fn decode_lossy(move bytes: Vec<u8>) -> str {
+    std.bytes.Bytes.from_vec(move bytes).into_str_lossy()
+}
+
 priv fn capture(cmd: std.sys.Command, reject_warnings: bool = false) -> str
     needs { std.sys.Process } fails { std.sys.IoError, Problem } {
     let result = output(cmd)?
     if exit_code(result.status) != 0 || (reject_warnings && !result.stderr.is_empty()) {
-        let why = std.sys.decode_utf8_lossy(result.stderr).trim()
+        let why = decode_lossy(move result.stderr).trim()
         fail Problem { why: if why.is_empty() { "Git plumbing failed" } else { why } }
     }
-    std.text.from_utf8(result.stdout) catch {
+    result.stdout.into_str() catch {
         std.Malformed { .. } => fail Problem { why: "non-UTF-8 Git output" },
     }
 }
@@ -98,15 +102,15 @@ priv fn inspect(dir: str, start: Start = .Head) -> Repo
         "--verify", "--end-of-options", move spec,
     ])
     let info = capture(cmd, start is .Revision(_))?
-    let fields = info.split("\n")
+    let fields = info.split_views("\n")
     if fields.len() != 6 || !fields[5].is_empty() || !fields[0].starts_with("/")
         || !fields[1].starts_with("/") || !fields[2].starts_with("/")
         || (fields[4].len() != 40 && fields[4].len() != 64) {
         fail Problem { why: "unsupported repository layout" }
     }
     Repo {
-        root: fields[0].clone(), admin: fields[1].clone(), common: fields[2].clone(),
-        hook: fields[3].clone(), commit: fields[4].clone(),
+        root: fields[0].to_owned(), admin: fields[1].to_owned(), common: fields[2].to_owned(),
+        hook: fields[3].to_owned(), commit: fields[4].to_owned(),
     }
 }
 

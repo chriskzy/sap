@@ -183,6 +183,29 @@ test "only a configured Sap ref hook can enable prewarming" {
     assert (try check_config("hook.other.event\npost-checkout\0")).is_err()
 }
 
+test "one Git line preserves spaces and requires exactly one trailing newline" {
+    assert one_line("  /a long directory name/λ  \n")? == "  /a long directory name/λ  "
+    for bad in ["", "\n", "no newline", "first\nsecond\n", "a\n\n"] {
+        assert (try one_line(bad)).is_err()
+    }
+}
+
+test "capture rejects malformed Git output but keeps readable diagnostics" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", r#"printf 'path\377'"#]
+        let rejected = try {
+            let _ = capture(cmd)?
+            false
+        } catch {
+            Problem { why } => why == "non-UTF-8 Git output",
+            _ => ?,
+        }
+        assert rejected
+        assert decode_lossy([0x61, 0xff, 0x62]) == "a�b"
+    }
+}
+
 test "a closed input pipe propagates the write error and leaves later children usable" {
     provide { std.sys.Host } {
         // More than a pipe can hold, even if the parent writes first.

@@ -26,7 +26,7 @@ priv fn unedited_hook(command: str) -> bool {
 priv fn branch_tip(ref: str) -> Option<str> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let result = output(git(["show-ref", "--hash", "--verify", "--", ref.clone()]))?
     if exit_code(result.status) != 0 { return .None }
-    .Some(one_line(std.sys.decode_utf8_lossy(result.stdout))?)
+    .Some(one_line(decode_lossy(move result.stdout))?)
 }
 
 // Both the named hook and the private opt-in record must match. A previous
@@ -59,7 +59,7 @@ priv fn hook_entries(local: bool) -> str needs { std.sys.Process } fails { Probl
     let result = output(git(move args))?
     if exit_code(result.status) == 1 { return "" }
     if exit_code(result.status) != 0 { fail Problem { why: "cannot read hook configuration" } }
-    std.text.from_utf8(result.stdout) catch {
+    result.stdout.into_str() catch {
         std.Malformed { .. } => fail Problem { why: "invalid hook configuration" },
     }
 }
@@ -75,7 +75,8 @@ priv fn check_hook_support() needs { std.sys.Process } fails { Problem, std.sys.
         "-c", "hook.sap-prewarm.command=:", "-c", "hook.sap-prewarm.event=reference-transaction",
         "hook", "list", "-z", "reference-transaction",
     ]))?
-    if exit_code(result.status) != 0 || !std.sys.decode_utf8_lossy(result.stdout).split("\0").contains("sap-prewarm") {
+    let hooks = decode_lossy(move result.stdout)
+    if exit_code(result.status) != 0 || !hooks.split_views("\0").contains("sap-prewarm") {
         fail Problem { why: "prewarming needs Git with named reference-transaction hooks enabled (git hook list)" }
     }
 }
