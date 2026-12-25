@@ -20,21 +20,30 @@ test "recognize checkout forms and preserve explicit revisions" {
 }
 
 test "strip repeated include options, preserving Git operands" {
-    let (args, dirs) = split_includes(["new", "--include", "web/cache/", "-b", "demo", "--include=other dir"])?
+    let (args, dirs) = split_includes(["--include", "web/cache/", "-b", "demo", "--include=other dir"])?
     assert args == ["-b", "demo"]
     assert dirs == ["web/cache", "other dir"]
-    let (literal, none) = split_includes(["add", "--", "--include", "HEAD"])?
+    let (literal, none) = split_includes(["--", "--include", "HEAD"])?
     assert literal == ["--", "--include", "HEAD"]
     assert none.is_empty()
-    let (lock, empty) = split_includes(["new", "--lock", "--reason", "--include", "../wt"])?
+    let (lock, empty) = split_includes(["--lock", "--reason", "--include", "../wt"])?
     assert lock == ["--lock", "--reason", "--include", "../wt"]
     assert empty.is_empty()
-    assert (try split_includes(["new", "--include"])).is_err()
+    for flag in ["-b", "-B", "--reason"] {
+        let (git_args, selected) = split_includes([
+            flag.clone(), "--", "--include=cache/", "--", "--include=literal", "--include",
+        ])?
+        assert git_args == [flag.clone(), "--", "--", "--include=literal", "--include"]
+        assert selected == ["cache"]
+    }
+    assert (try split_includes(["--include"])).is_err()
+    assert (try split_includes(["--include="])).is_err()
+    assert (try split_includes(["--include=cache//"])).is_err()
     for bad in ["", "/", "/tmp", ".", "../src", "dir//a", "foo/.GIT/bar", ":!", "--detach"] {
-        assert (try split_includes(["new", "--include", bad.clone()])).is_err()
+        assert (try split_includes(["--include", bad.clone()])).is_err()
     }
     for other in ["cache", "cache/lib", "cache/lib/sub"] {
-        assert (try split_includes(["new", "--include=cache/lib", "--include", other.clone()])).is_err()
+        assert (try split_includes(["--include=cache/lib", "--include", other.clone()])).is_err()
     }
 }
 
