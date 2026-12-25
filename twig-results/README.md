@@ -1,6 +1,6 @@
 # Reproduce the Git, Twig and Sap benchmarks
 
-[Results and analysis](../docs/benchmark.md) · [Benchmark script](../bench_twig.py) · [Run on macOS](#run-on-macos) · [Linux kernel](#linux-kernel)
+[Results and analysis](../docs/benchmark.md) · [Benchmark code](../tools/bench/twig.blood) · [Run on macOS](#run-on-macos) · [Linux kernel](#linux-kernel)
 
 All three tools ran on an Apple M1 Pro (six performance and two efficiency cores) with macOS 27.3.1, APFS and Git 2.98.0. Both Sap builds used Blood 0.0.19. Twig 0.9.0 was built from [4dc8826d](https://github.com/leostera/git-twig/tree/4dc8826dd209516cb5a1cbc37642151dbebc84d5) with Rust 1.100.1.
 
@@ -48,7 +48,7 @@ Each case uses a disposable clean checkout borrowing objects from the cache or l
 
 ## Run on macOS
 
-Start in `sap/` on APFS with [Sap’s build tools](../README.md#build-on-macos), Python 3.11+, Git with `clone --revision` and Rust/Cargo. The harness downloads missing public inputs into the cache and removes the disposable working copies. Reuse the cache for later runs and choose a new output directory to avoid overwriting samples.
+Start in `sap/` on APFS with [Sap’s build tools](../README.md#build-on-macos), Git with `clone --revision` and Rust/Cargo. The harness downloads missing public inputs into the cache and removes the disposable working copies. Reuse the cache for later runs and choose a new output directory to avoid overwriting samples.
 
 ```sh
 blood pkg fetch
@@ -58,22 +58,23 @@ git clone --depth=1 --no-tags --revision=4dc8826dd209516cb5a1cbc37642151dbebc84d
   https://github.com/leostera/git-twig.git "$cache/twig"
 cargo build --manifest-path "$cache/twig/Cargo.toml" --target-dir "$cache/twig/target" \
   --release --locked -p git-twig
+cd tools
 ```
 
 For the [ten-second demo](../docs/benchmark.md#pulumi-docs), run:
 
 ```sh
-python3 bench_twig.py --cache "$cache" --out "$cache/demo" --only pulumi --rounds 6
+blood run --release -- twig --cache "$cache" --out "$cache/demo" --only pulumi --rounds 6
 ```
 
 For the broader comparison, run the following with your current build. The two historical `playground` cases are optional and require a copy of the original development repository containing `e47f1df2` and its parent at `$cache/playground`.
 
 ```sh
-python3 bench_twig.py --cache "$cache" --out "$cache/results" \
+blood run --release -- twig --cache "$cache" --out "$cache/results" \
   --only workers-starter git-twig axo openclaw pulumi
-python3 bench_twig.py --cache "$cache" --out "$cache/results" \
+blood run --release -- twig --cache "$cache" --out "$cache/results" \
   --only pulumi --published-cli
-python3 bench_twig.py --cache "$cache" --out "$cache/results" \
+blood run --release -- twig --cache "$cache" --out "$cache/results" \
   --only workers-starter openclaw openclaw-raw pulumi --diagnose
 ```
 
@@ -89,9 +90,9 @@ hdiutil create -quiet -size 32g -type SPARSEBUNDLE -fs 'Case-sensitive APFS' \
 mkdir "$cache/volume"
 hdiutil attach -nobrowse -owners on -mountpoint "$cache/volume" "$cache/kernel.sparsebundle"
 touch "$cache/volume/.metadata_never_index"
-python3 bench_twig.py --cache "$cache" --out "$cache/results" \
+blood run --release -- twig --cache "$cache" --out "$cache/results" \
   --linux-root "$cache/volume" --only linux
-python3 bench_twig.py --cache "$cache" --out "$cache/results" \
+blood run --release -- twig --cache "$cache" --out "$cache/results" \
   --linux-root "$cache/volume" --only linux --diagnose
 hdiutil detach "$cache/volume"
 ```

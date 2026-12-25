@@ -8,4 +8,3 @@
 *.o
 *.obj
 /git-sap
-__pycache__/

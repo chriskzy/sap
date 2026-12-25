@@ -97,7 +97,7 @@ SAP_NO_CLONE=1 git sap new -b plain      # use Git for the entire checkout
 
 The [timer](../src/profile.blood) uses a monotonic clock and writes to stderr. `plan` includes directory clones. The worker times overlap and are already included in `workers`. To compare elapsed time, use the phase totals.
 
-Set `BLOOD_THREADS=1`, `4` or `8` before `git sap new` or `python3 bench.py` to vary concurrency. Sap uses Blood’s pool width with a cap of eight file workers. See [what changed the timings](benchmark.md#optimizing-sap).
+Set `BLOOD_THREADS=1`, `4` or `8` before `git sap new` or the [local benchmark](benchmark.md#run-the-local-benchmark) to vary concurrency. Sap uses Blood’s pool width with a cap of eight file workers. See [what changed the timings](benchmark.md#optimizing-sap).
 
 ## Test
 
@@ -113,6 +113,7 @@ blood test
 - [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall.
 - The [finite model](../src/lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
 - [Integration tests](../tools/tests) exercise `./git-sap` in disposable repositories. Rebuild the executable first. Disable cached test results because the binary and Git can change independently of the tests.
+- [Benchmark tests](../tools/bench) check the fixtures, workload selection, medians and traces. The benchmarks run separately with `blood run --release` in `tools/`.
 
 ### Try different command sequences with Tear
 

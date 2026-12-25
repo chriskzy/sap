@@ -167,13 +167,14 @@ These exploratory trials ran the executables directly with profiling enabled. Ea
 
 ### Run the local benchmark
 
-After [building locally](development.md#build-locally), run these from `sap/` with Python 3.11 or later:
+After [building locally](development.md#build-locally), run these from `sap/` on APFS:
 
 ```sh
-python3 bench.py
-python3 bench.py --rounds 6 --repo /path/to/your/repo --json my-runs.json
+cd tools
+blood run --release
+blood run --release -- --rounds 6 --repo /path/to/your/repo --json my-runs.json
 ```
 
-The default run covers only the synthetic fixtures. `--repo` adds a temporary clone of the supplied repository’s current `HEAD`. To compare two releases, save the old executable as `git-sap` in another directory and pass `--baseline /path/to/old/git-sap`. The [saved results](../benchmarks.json) include both binary checksums.
+The default run covers only the synthetic fixtures. `--repo` adds a temporary clone of the supplied repository’s current `HEAD`. To compare two releases, save the old executable as `git-sap` in another directory and pass `--baseline /path/to/old/git-sap`. Choose a new file for `--json`. The [saved results](../benchmarks.json) include both binary checksums.
 
-The [harness](../bench.py) uses deterministic pseudorandom file contents and the same Mac, Git, Blood and APFS allocation method as the [Twig comparison](../twig-results/README.md). It starts a fresh process for every command, checks the source and destination and rejects Sap runs that fall back or share nothing. Filesystem caches stay warm. The initial `playground` run took 652 ms and was excluded. Measured runs ranged from 594 to 634 ms.
+The [harness](../tools/bench/local.blood) uses deterministic pseudorandom file contents and the same APFS allocation method as the [Twig comparison](../twig-results/README.md). It starts a fresh process for every command, checks the source and destination and rejects Sap runs that fall back or share nothing. Filesystem caches stay warm. The initial `playground` run took 652 ms and was excluded. Measured runs ranged from 594 to 634 ms.
