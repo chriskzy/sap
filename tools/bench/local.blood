@@ -154,7 +154,7 @@ priv fn local_run(args: Vec<str>)
     if threads != "auto" { r.env.insert("BLOOD_THREADS", threads.clone()) }
     let w = std.json.Writer.new()
     w.begin_object()
-    machine(mut w, r)?
+    machine(r)?.for_each() { key, value => w.field(key, value) }
     w.field("blood", execute(r.command("blood", ["--version"]))?.stdout.trim())
     w.field("rounds", options.count)
     w.field("blood_threads", threads)
@@ -172,19 +172,9 @@ priv fn local_run(args: Vec<str>)
     if !options.repo.is_empty() { local_case(mut w, options, r, "local", 0, 0)? }
     w.end_object()
     w.end_object()
-    if !options.json.is_empty() { save_report(options.json, move w)? }
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host, Darwin } {
-        try {
-            let args = std.os.args()
-            if args.contains("--help") { std.sys.Stdio.write_out("$LOCAL_USAGE\n")? }
-            else { local_run(args)? }
-            0
-        } catch {
-            Fault { why } => { std.sys.Stdio.eprintln("bench: $why"); 1 },
-            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${kind.message()}"); 1 },
-        }
+    if !options.json.is_empty() {
+        let fd = std.sys.Fs.open(options.json, .CreateNew)?
+        defer std.sys.Fs.close(move fd)?
+        write_report(fd, move w)?
     }
 }

@@ -80,11 +80,13 @@ priv fn verify_tree(wt: Run, target: str, expected: Map<str, Fingerprint>, sourc
     space
 }
 
-priv fn machine(mut w: std.json.Writer, r: Run)
+priv fn machine(r: Run) -> Map<str, str>
     needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
-    w.field("git", r.git(["--version"])?.trim())
-    w.field("macos", execute(r.command("/usr/bin/sw_vers", ["-productVersion"]))?.stdout.trim())
-    w.field("cpu", execute(r.command("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"]))?.stdout.trim())
+    let fields = Map.new<str, str>()
+    fields.insert("git", r.git(["--version"])?.trim())
+    fields.insert("macos", execute(r.command("/usr/bin/sw_vers", ["-productVersion"]))?.stdout.trim())
+    fields.insert("cpu", execute(r.command("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"]))?.stdout.trim())
+    fields
 }
 
 priv fn median(move values: Vec<f64>) -> str {
@@ -95,15 +97,14 @@ priv fn median(move values: Vec<f64>) -> str {
 
 priv fn rounds(raw: str) -> u64 fails { Fault } {
     let n = std.num.parse_u64(raw) ?? 0
-    if n == 0 { fail Fault { why: "--rounds requires a positive integer" } }
+    if n == 0 || n == 0xffffffffffffffff { fail Fault { why: "--rounds requires a positive integer below 2^64 - 1" } }
     n
 }
 
-priv fn save_report(path: str, move w: std.json.Writer) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+priv fn write_report(fd: std.os.Fd, move w: std.json.Writer) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
     let pretty = std.json.format_pretty(w.finish()) catch {
         std.json.Bad { .. } => fail Fault { why: "invalid report" },
     }
-    let fd = std.sys.Fs.open(path, .CreateNew)?
-    defer std.sys.Fs.close(move fd)?
-    std.sys.Fs.write_all(fd, "$pretty\n")?
+    let len = std.sys.Fs.write_at(fd, 0, "$pretty\n")?
+    std.sys.Fs.truncate(fd, len)?
 }

@@ -1,0 +1,282 @@
+namespace tools
+
+priv struct Trial {
+    tool: str
+    create_ms: f64
+    status_ms: f64
+    ready_ms: f64
+    space: Space
+    user_ms: f64
+    system_ms: f64
+    details: Trace
+    commands: Map<str, Vec<Option<f64>>> = Map.new()
+}
+
+priv struct Report {
+    meta: Map<str, str>
+    hashes: Map<str, str>
+    name: str
+    source: str
+    target: str
+    tree: str
+    revision: str
+    files: u64
+    logical: u64
+    count: u64
+    warmup: Vec<Trial> = []
+    samples: Vec<Trial> = []
+}
+
+priv fn trials(mut w: std.json.Writer, key: str, rows: Vec<Trial>) {
+    w.key(key)
+    w.begin_array()
+    for row in rows {
+        w.begin_object()
+        w.field("tool", row.tool)
+        w.field("create_ms", row.create_ms)
+        w.field("status_ms", row.status_ms)
+        w.field("ready_ms", row.ready_ms)
+        w.field("private_bytes", row.space.private_bytes)
+        w.field("clones", row.space.clones)
+        w.field("user_ms", row.user_ms)
+        w.field("system_ms", row.system_ms)
+        w.field("phases_ms", row.details.phases)
+        let backend = row.details.backend
+        w.field("backend", backend.name)
+        backend.counts.for_each() { k, v => w.field(k, v) }
+        if !backend.reason.is_empty() { w.field("reason", backend.reason) }
+        if !row.commands.is_empty() { w.field("git_commands_ms", row.commands) }
+        w.end_object()
+    }
+    w.end_array()
+}
+
+// Keep partial results useful on long runs. Only mark the report verified
+// after every checkout and the original source have passed their checks.
+priv fn checkpoint(fd: std.os.Fd, report: Report, options: Comparison, verified: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    report.meta.for_each() { k, v => w.field(k, v) }
+    w.field("sha256", report.hashes)
+    w.field("name", report.name)
+    w.field("source", report.source)
+    w.field("target", report.target)
+    w.field("tree", report.tree)
+    w.field("revision", report.revision)
+    w.field("files", report.files)
+    w.field("logical_bytes", report.logical)
+    w.field("worktrees", report.count)
+    w.field("rounds", options.count)
+    trials(mut w, "warmup", report.warmup)
+    trials(mut w, "samples", report.samples)
+    if options.direct { w.field("direct", true) }
+    if options.diagnose { w.field("trace2", true) }
+    if verified { w.field("verified", true) }
+    w.end_object()
+    write_report(fd, move w)?
+}
+
+priv fn creation(src: Run, tool: str, binary: str, wt: Run, revision: str) -> std.sys.Command {
+    let cmd = if !binary.is_empty() {
+        src.command(binary, ["new"])
+    } else if tool == "git" {
+        src.command("git", ["worktree", "add"])
+    } else {
+        src.command("git", [tool.clone(), "new"])
+    }
+    cmd.args.append_move(["--detach", wt.dir.clone(), revision.clone()])
+    cmd
+}
+
+priv fn combine(tool: str, logs: Vec<str>) -> Trace fails { Fault } {
+    let total = trace(tool, logs[0])?
+    for i in 1..logs.len() {
+        let next = trace(tool, logs[i])?
+        if next.backend != total.backend || next.phases.len() != total.phases.len() {
+            fail Fault { why: "$tool: mixed checkout diagnostics" }
+        }
+        for key in total.phases.keys_view() {
+            if !next.phases.contains(key) { fail Fault { why: "$tool: missing $key" } }
+        }
+        next.phases.for_each() { key, value =>
+            total.phases.insert(key.clone(), (total.phases.get(key) ?? 0.0) + value)
+        }
+    }
+    let values = total.phases.values_view_mut()
+    for value in mut values { value = rounded(value) }
+    total
+}
+
+// Match Twig's batches: all creates, then one status per checkout. Trace2
+// applies only to creation, and only on a separate single-checkout run.
+priv fn batch(base: str, src: Run, tool: str, count: u64, report: Report, options: Comparison,
+              expected: Map<str, Fingerprint>, source: Source) -> Trial
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let log = "$base/$tool.jsonl"
+    let runner = src.clone()
+    if options.diagnose { runner.env.insert("GIT_TRACE2_EVENT", log.clone()) }
+    // Blood resolves program names before applying the child's PATH.
+    let binary = if options.direct && tool == "twig" {
+        "${options.cache}/twig/target/release/git-twig"
+    } else if options.direct && tool == "sap" {
+        std.sys.Fs.resolve("../git-sap")?
+    } else { "" }
+    let destinations = [src.at("$base/w-$i") for i in 0..count]
+    let logs: Vec<str> = []
+    let before = child_cpu()?
+    let start = std.sys.Clock.now()
+    for wt in destinations {
+        let cmd = creation(runner, tool, binary, wt, report.revision)
+        let out = execute(cmd)?
+        logs.push(move out.stderr)
+    }
+    let create = (std.sys.Clock.now() - start).to_f64() / 1e6
+    let cpu = child_cpu()?
+    let created = std.sys.Clock.now()
+    for wt in destinations {
+        if !wt.git(["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+            fail Fault { why: "$tool: dirty checkout" }
+        }
+    }
+    let status = (std.sys.Clock.now() - created).to_f64() / 1e6
+    let details = combine(tool, logs)?
+    let space = Space {}
+    for wt in destinations {
+        let checked = verify_tree(wt, report.target, expected, source)?
+        if details.backend.name == "apfs" && checked.clones == 0 { fail Fault { why: "$tool: no shared files" } }
+        space.private_bytes += checked.private_bytes
+        space.clones += checked.clones
+    }
+    for wt in destinations {
+        let _ = src.git(["worktree", "remove", "--force", wt.dir.clone()])?
+    }
+    let trial = Trial {
+        tool: tool.clone(), create_ms: rounded(create), status_ms: rounded(status),
+        ready_ms: rounded(create + status), space, details,
+        user_ms: (cpu.user - before.user).to_f64() / 1000.0,
+        system_ms: (cpu.system - before.system).to_f64() / 1000.0,
+    }
+    if options.diagnose {
+        let data = std.sys.Fs.read_text(log) catch {
+            std.Malformed { .. } => fail Fault { why: "invalid UTF-8 in $log" },
+            _ => ?,
+        }
+        trial.commands = git_times(data) catch {
+            std.json.Bad { .. } => fail Fault { why: "invalid Trace2 JSON in $log" },
+            _ => ?,
+        }
+    }
+    trial
+}
+
+priv fn run_batches(base: str, src: Run, fd: std.os.Fd, mut report: Report, options: Comparison,
+                    expected: Map<str, Fingerprint>, source: Source)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let tools = ["git", "twig", "sap"]
+    let first = if options.diagnose { 1u64 } else { 0u64 }
+    for i in first..(options.count + 1) {
+        let count = if i == 0 { 1u64 } else { report.count }
+        for j in 0..3 {
+            let tool = tools[(i % 3 + j + 2) % 3]
+            let sample = batch(base, src, tool, count, report, options, expected, source)?
+            std.sys.Stdio.write_out("${report.name} $i $tool ${sample.details.backend.name} ${sample.ready_ms} ms\n")?
+            if i == 0 { report.warmup.push(move sample) } else { report.samples.push(move sample) }
+            checkpoint(fd, report, options, false)?
+        }
+    }
+    if contents(src.dir)? != source.files || src.rev()? != report.source {
+        fail Fault { why: "${report.name}: source changed" }
+    }
+    for tool in tools {
+        let rows = [s.clone() for s in report.samples if s.tool == tool]
+        let create = median([s.create_ms for s in rows])
+        let status = median([s.status_ms for s in rows])
+        let ready = median([s.ready_ms for s in rows])
+        let bytes = median([s.space.private_bytes.to_f64() for s in rows])
+        let clones = median([s.space.clones.to_f64() for s in rows])
+        std.sys.Stdio.write_out("${report.name}\t$tool\t$create\t$status\t$ready\t$bytes\t$clones\n")?
+    }
+    checkpoint(fd, report, options, true)?
+}
+
+priv fn workload(cache: Run, pin: Input, options: Comparison, out: str, meta: Map<str, str>, hashes: Map<str, str>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let name = pin.name.clone()
+    let root = if name == "linux" { options.linux.clone() } else { cache.dir.clone() }
+    let tmp = std.r#test.TempDir.new_in(root, "pair-")?
+    defer tmp.close()?
+    let base = tmp.path()
+    if name == "linux" {
+        std.sys.write_text("$base/case", "")?
+        if std.sys.Fs.exists("$base/CASE")? { fail Fault { why: "Linux requires case-sensitive APFS" } }
+    }
+    let src = checkout(cache, pin, "$base/seed", pin.rev)?
+    let revision = if name == "previous" { "HEAD~1" } else { "HEAD" }
+    let target = src.rev(revision)?
+    let source = snapshot(src.dir)?
+    if name == "openclaw-raw" { raw_attributes(src)? }
+    let ls = src.command("git", ["ls-tree", "-r", "-z", "--name-only", target.clone()])
+    let tree = std.sys.run_bytes(ls, 64 * 1024 * 1024)?
+    let files = 0u64
+    for b in tree.stdout { if b == 0 { files += 1 } }
+    if !(tree.status is .Code { code: 0 }) || tree.truncated || files != pin.files {
+        fail Fault { why: "$name: expected ${pin.files} paths, found $files" }
+    }
+    let report = Report {
+        meta: meta.clone(), hashes: hashes.clone(), name: name.clone(),
+        source: src.rev()?, target: target.clone(), tree: src.rev("$target^{tree}")?,
+        revision: if options.direct { target.clone() } else { revision.clone() },
+        files, logical: source.logical,
+        count: if !options.diagnose && (name == "workers-starter" || name == "git-twig") { 10 } else { 1 },
+    }
+    let fd = std.sys.Fs.open(out, .CreateNew)?
+    defer std.sys.Fs.close(move fd)?
+    if name == "previous" {
+        let oracle = snapshot(checkout(cache, pin, "$base/oracle", target)?.dir)?
+        if oracle.files.len() != files { fail Fault { why: "$name: incomplete reference checkout" } }
+        report.logical = oracle.logical
+        run_batches(base, src, fd, mut report, options, oracle.files, source)?
+    } else {
+        if source.files.len() != files { fail Fault { why: "$name: incomplete reference checkout" } }
+        run_batches(base, src, fd, mut report, options, source.files, source)?
+    }
+}
+
+priv fn twig_run(options: Comparison)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let cache = environment(options.cache, true)?
+    cache.env.insert("SAP_PROFILE", "1")
+    cache.env.insert("TWIG_TRACE", "1")
+    cache.env.insert("GIT_TEMPLATE_DIR", "")
+    let dir = "${cache.dir}/twig"
+    if cache.at(dir).rev()? != TWIG { fail Fault { why: "wrong Twig source revision" } }
+    let bin = "$dir/target/release"
+    let exe = std.sys.Fs.stat("$bin/git-twig")?
+    if !(exe.kind is .File) || exe.mode & 0o111 == 0 { fail Fault { why: "expected executable $bin/git-twig" } }
+    let path = cache.env.get("PATH") ?? ""
+    cache.env.insert("PATH", "$bin:$path")
+    let meta = machine(cache)?
+    meta.insert("twig_revision", TWIG.clone())
+    meta.insert("twig_version", cache.git(["twig", "--version"])?.trim())
+    let hashes = Map.new<str, str>()
+    hashes.insert("sap", digest("../git-sap")?)
+    hashes.insert("twig", digest("$bin/git-twig")?)
+    let direct = if options.direct { "-sha" } else { "" }
+    let diagnostic = if options.diagnose { "-trace" } else { "" }
+    let pins: Vec<Input> = []
+    let outputs: Vec<str> = []
+    for name in options.names {
+        pins.push(input(name)?)
+        let out = "${options.out}/$name$direct$diagnostic.json"
+        if std.sys.Fs.exists(out)? { fail Fault { why: "refusing to overwrite $out" } }
+        outputs.push(move out)
+    }
+    std.sys.Fs.make_dir_all(options.out)?
+    for pin in pins { prepare(cache, pin)? }
+    for i in 0..pins.len() { workload(cache, pins[i], options, outputs[i], meta, hashes)? }
+}
