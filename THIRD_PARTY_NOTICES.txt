@@ -1,5 +1,5 @@
 Blood runtime, standard library and demo sound effects
-https://github.com/anomalyco/blood/tree/v0.0.19
+https://github.com/anomalyco/blood/tree/v0.0.23
 https://github.com/anomalyco/blood/tree/a750efa75aa87f02aeb7d52b3772e3a576e198c6/site
 
 MIT License
@@ -25,7 +25,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Blood's dependency notices:
-https://github.com/anomalyco/blood/blob/v0.0.19/THIRD-PARTY-NOTICES.md
+https://github.com/anomalyco/blood/blob/v0.0.23/THIRD-PARTY-NOTICES.md
 
 The demo was rendered with HyperFrames using OpenMono and Bodoni Moda.
 https://github.com/heygen-com/hyperframes

@@ -1,6 +1,6 @@
 Package {
     name: "sap"
-    toolchain: "0.0.19"
+    toolchain: "0.0.23"
     version: "0.1.0"
     entry: "sap.main"
     caps: [.Env, .Fs, .Process, .Stdio, .Scheduler]
