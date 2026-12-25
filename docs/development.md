@@ -19,11 +19,11 @@ The first build needs network access to fetch Blood’s `verify` package. Rebuil
 
 Suppose you’ve edited `README.md` and left a large `assets` folder untouched. A new worktree needs the committed README and an independent copy of the assets. Git supplies the README. APFS lets both copies of the assets use the same disk blocks until someone writes to them.
 
-1. **Read the commit.** Git builds a [private index](../index.blood) from `HEAD`. Sap reads the paths, modes and blob IDs from this index and asks Git for the checkout attributes. It leaves the source index alone.
-2. **Prepare the directories.** Sap [creates directories in parallel](../plan.blood), one level at a time. A flat directory with at least four eligible files can use one [`fclonefileat`](../darwin.blood) call. Sap checks names and types against the plan before and after the clone. It clones other files individually from open descriptors and never follows symlinks to find a source file.
-3. **Verify the bytes.** Up to eight [Blood workers](../checkout.blood) each take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../blob.blood) with Apple’s CommonCrypto. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
+1. **Read the commit.** Git builds a [private index](../src/checkout/index.blood) from `HEAD`. Sap reads the paths, modes and blob IDs from this index and asks Git for the checkout attributes. It leaves the source index alone.
+2. **Prepare the directories.** Sap [creates directories in parallel](../src/checkout/plan.blood), one level at a time. A flat directory with at least four eligible files can use one [`fclonefileat`](../src/checkout/darwin.blood) call. Sap checks names and types against the plan before and after the clone. It clones other files individually from open descriptors and never follows symlinks to find a source file.
+3. **Verify the bytes.** Up to eight [Blood workers](../src/checkout/checkout.blood) each take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../src/checkout/blob.blood) with Apple’s CommonCrypto. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
 4. **Update the index.** Workers borrow the index read-only. Once they finish, Sap records timestamps and file identity for verified plain files. For paths subject to LF normalization, workers also look for carriage returns while hashing. If they find one, Sap leaves the stat fields empty so Git can check the conversion. Otherwise Git can skip a second read. Git still refreshes and rewrites the index and checks it against the commit.
-5. **Register the worktree.** Git runs `worktree add --no-checkout`. Sap [checks the registration and `HEAD`](../worktree.blood), takes the index lock and moves top-level entries and the index into place. Exclusive renames prevent Sap from overwriting files another process created.
+5. **Register the worktree.** Git runs `worktree add --no-checkout`. Sap [checks the registration and `HEAD`](../src/worktree.blood), takes the index lock and moves top-level entries and the index into place. Exclusive renames prevent Sap from overwriting files another process created.
 
 ## When Sap uses Git
 
@@ -55,15 +55,15 @@ These are individual observations. Checkout times include the first `git status 
 
 ### What runs in the background
 
-Sap checks for named hook support with `git hook list` (tested with Git 2.98.0). It registers [one named `reference-transaction` hook](../warm.blood) as `hook.sap-prewarm` in local Git configuration. It leaves files in `.git/hooks` alone and refuses a name collision. The hook records the executable’s absolute path. Git invokes a short shell check on reference updates, including unrelated ones. Only a **committed** update to the selected `refs/heads/…` launches Sap. A fetch that only advances `origin/main` leaves the spare alone. The hook exits successfully even if the executable is missing or fails.
+Sap checks for named hook support with `git hook list` (tested with Git 2.98.0). It registers [one named `reference-transaction` hook](../src/prewarm/warm.blood) as `hook.sap-prewarm` in local Git configuration. It leaves files in `.git/hooks` alone and refuses a name collision. The hook records the executable’s absolute path. Git invokes a short shell check on reference updates, including unrelated ones. Only a **committed** update to the selected `refs/heads/…` launches Sap. A fetch that only advances `origin/main` leaves the spare alone. The hook exits successfully even if the executable is missing or fails.
 
-After an update or a successful matching checkout, a [short-lived worker](../pool.blood) checks the latest local branch tip and prepares any missing replacement. It uses up to two Blood threads and exits when it finishes. If `main` changes again before you use the spare, the work spent preparing it goes to waste. Refills take a repository lock and recheck the branch before publishing. `new` never waits for the lock.
+After an update or a successful matching checkout, a [short-lived worker](../src/prewarm/pool.blood) checks the latest local branch tip and prepares any missing replacement. It uses up to two Blood threads and exits when it finishes. If `main` changes again before you use the spare, the work spent preparing it goes to waste. Refills take a repository lock and recheck the branch before publishing. `new` never waits for the lock.
 
 ### Storage and safety
 
 The private spare lives in `sap-pool-v1` under Git’s common directory, shared by linked worktrees. It has its own files and index and stays out of `git worktree list`. APFS shares unchanged file data; directory metadata, the index and files written by Git still cost space. A valid spare has no time limit. `new` can use it only when the requested `HEAD`, selected branch tip and spare all agree.
 
-`new` claims a matching spare by exclusive rename into its private stage. Sap [checks the index and checkout attributes](../spare.blood) against fingerprints saved at preparation, checks the current umask and asks Git to compare the index with `HEAD`. It checks every file and ancestor for changes using APFS identity, type, permissions, size, nanosecond modification and change times, and link counts. This catches extra entries even in ignored directories. The checks rely on private storage in a trusted local repository; they don’t rehash each file’s contents. A missing or rejected spare takes the ordinary preparation path. Registration and installation use the same safeguards either way.
+`new` claims a matching spare by exclusive rename into its private stage. Sap [checks the index and checkout attributes](../src/prewarm/spare.blood) against fingerprints saved at preparation, checks the current umask and asks Git to compare the index with `HEAD`. It checks every file and ancestor for changes using APFS identity, type, permissions, size, nanosecond modification and change times, and link counts. This catches extra entries even in ignored directories. The checks rely on private storage in a trusted local repository; they don’t rehash each file’s contents. A missing or rejected spare takes the ordinary preparation path. Registration and installation use the same safeguards either way.
 
 ### Turning it off
 
@@ -95,7 +95,7 @@ SAP_NO_BULK=1 git sap new -b files       # clone files individually
 SAP_NO_CLONE=1 git sap new -b plain      # use Git for the entire checkout
 ```
 
-The [timer](../profile.blood) uses a monotonic clock and writes to stderr. `plan` includes directory clones. The worker times overlap and are already included in `workers`. To compare elapsed time, use the phase totals.
+The [timer](../src/profile.blood) uses a monotonic clock and writes to stderr. `plan` includes directory clones. The worker times overlap and are already included in `workers`. To compare elapsed time, use the phase totals.
 
 Set `BLOOD_THREADS=1`, `4` or `8` before `git sap new` or `python3 bench.py` to vary concurrency. Sap uses Blood’s pool width with a cap of eight file workers. See [what changed the timings](benchmark.md#optimizing-sap).
 
@@ -110,8 +110,8 @@ blood test
 python3 -m unittest -v test_sap
 ```
 
-- [Blood tests](../sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall.
-- The [finite model](../lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
+- [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall.
+- The [finite model](../src/lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
 - [Integration tests](../test_sap.py) exercise the release executable against real Git repositories, including both object formats, dirty checkouts, conversions, interrupts, competing claims and damaged spares.
 
 ### Try different command sequences with Tear

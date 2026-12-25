@@ -91,7 +91,7 @@ These are separate diagnostic runs with Git Trace2 enabled. Commands can overlap
 
 **Small repositories.** On [Workers starter](../twig-results/workers-starter-trace.json), Git launched 2 Git processes, Sap 9 and Twig 39, including the extension launcher. Twig made 13 `rev-parse`, 9 `config` and 4 `check-attr` calls. Sap combined repository queries into two `rev-parse` calls, ran one configuration query alongside the first and read attributes once. That fixed cost repeats for every worktree.
 
-**Large repositories.** Twig can [clone a whole tracked subtree](https://github.com/leostera/git-twig/blob/4dc8826dd209516cb5a1cbc37642151dbebc84d5/crates/git-twig/src/snapshot.rs#L89-L114), then [balance files by size](https://github.com/leostera/git-twig/blob/4dc8826dd209516cb5a1cbc37642151dbebc84d5/crates/git-twig/src/objects.rs#L50-L87) across four Git hash processes. Sap [batches flat directories](../plan.blood), then up to eight workers clone the remaining files and verify every clone. Its use of CommonCrypto has a [SHA-1 safety trade-off](development.md#safety-limits).
+**Large repositories.** Twig can [clone a whole tracked subtree](https://github.com/leostera/git-twig/blob/4dc8826dd209516cb5a1cbc37642151dbebc84d5/crates/git-twig/src/snapshot.rs#L89-L114), then [balance files by size](https://github.com/leostera/git-twig/blob/4dc8826dd209516cb5a1cbc37642151dbebc84d5/crates/git-twig/src/objects.rs#L50-L87) across four Git hash processes. Sap [batches flat directories](../src/checkout/plan.blood), then up to eight workers clone the remaining files and verify every clone. Its use of CommonCrypto has a [SHA-1 safety trade-off](development.md#safety-limits).
 
 | Trace | Twig snapshot | Twig `hash-object`, each of four concurrent processes | Sap planning and directory clones | Sap file workers |
 | --- | ---: | ---: | ---: | ---: |
@@ -115,7 +115,7 @@ The [inputs and reproduction guide](../twig-results/README.md) includes the pins
 
 ### Avoiding a second read of LF text
 
-Sap used to leave the index’s stat fields empty for every clone subject to LF normalization. That made `git update-index` read those files again. Sap now checks for carriage returns while [hashing the clone](../blob.blood). If the bytes match the commit and there are no carriage returns, LF normalization can’t change the file. Sap fills the stat fields. Git still checks files containing carriage returns and handles other conversions.
+Sap used to leave the index’s stat fields empty for every clone subject to LF normalization. That made `git update-index` read those files again. Sap now checks for carriage returns while [hashing the clone](../src/checkout/blob.blood). If the bytes match the commit and there are no carriage returns, LF normalization can’t change the file. Sap fills the stat fields. Git still checks files containing carriage returns and handles other conversions.
 
 We compared release builds before and after this change on the same M1 Pro. Each row gives the median of four warm-cache rounds, alternating which build went first. **Ready** includes `git sap new --detach <path> HEAD` and the first `git status --porcelain --untracked-files=no`. The refresh is part of that time.
 
