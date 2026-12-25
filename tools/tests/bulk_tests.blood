@@ -1,0 +1,104 @@
+namespace tools
+
+test "relative registration and a same-size edit after a directory clone" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-relative-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["config", "worktree.useRelativePaths", "true"])?
+        for i in 0..120 {
+            std.sys.Fs.write("${r.dir}/dir/data-$i", Vec.filled(5000, i.to_u8()))?
+        }
+        r.commit()?
+        assert r.native(["-d", "../wt"])?.contains("121 in flat directories")
+        let wt = tmp.join("wt")?
+        compare(r, wt)?
+        put("$wt/dir/data-52", std.text.repeat("X", 5000))?
+        assert r.at(wt).git(["status", "--porcelain"])?.contains(" M dir/data-52")
+        assert std.sys.Fs.read("${r.dir}/dir/data-52")? == Vec.filled(5000, 52u8)
+    }
+}
+
+test "bulk validation repairs dirty files, wrong modes and tags" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-bulk-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let src = "${r.dir}/dir"
+        for i in 0..10 {
+            std.sys.Fs.write("$src/data-$i", Vec.filled(524288 + i, i.to_u8()))?
+        }
+        r.commit()?
+        put("$src/data-0", std.text.repeat("x", 524288))?
+        chmod("$src/data-1", 0o755)?
+        tag(r, "$src/data-2")?
+        assert r.native(["-d", "../wt"])?.contains("11 in flat directories")
+        let wt = tmp.join("wt")?
+        compare(r, wt)?
+        assert untagged(r, "$wt/dir/data-2")?
+        assert allocation("$src/data-3")?.clone_id == allocation("$wt/dir/data-3")?.clone_id
+    }
+}
+
+test "nested directories respect a restrictive umask" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-mask-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        for i in 0..120 {
+            let dir = "${r.dir}/dir/part-${i % 5}/more/d-${i / 5}"
+            std.sys.Fs.make_dir_all(dir)?
+            put("$dir/test", std.text.repeat("0123456789", 2048))?
+        }
+        r.commit()?
+        assert masked(r, "077", "../wt")?.contains("sap: APFS:")
+        let wt = tmp.join("wt")?
+        compare(r, wt)?
+        assert std.sys.Fs.stat("$wt/dir/tool")?.mode & 0o777 == 0o700
+        assert std.sys.Fs.stat("$wt/keep")?.mode & 0o777 == 0o600
+        assert allocation("$wt/keep")?.clone_id == allocation("${r.dir}/keep")?.clone_id
+    }
+}
+
+test "extra entries and nonregular donors prevent directory cloning" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-extra-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let dir = r.dir.clone()
+        for name in ["extra", "ignored", "swapped", "fifo", "alias", "tagged"] {
+            std.sys.Fs.make_dir_all("$dir/$name")?
+            for i in 0..8 { put("$dir/$name/$i", "$i")? }
+        }
+        r.commit()?
+        put("$dir/extra/secret", "mine")?
+        std.sys.Fs.make_dir_all("$dir/ignored/cache")?
+        put("$dir/ignored/cache/private", "ignored")?
+        std.sys.Fs.rename("$dir/swapped/3", "$dir/swapped/untracked")?
+        fifo(r, "$dir/fifo/2")?
+        std.sys.Fs.remove("$dir/alias/7")?
+        std.sys.Fs.symlink("$dir/alias/1", "$dir/alias/7")?
+        tag(r, "$dir/tagged")?
+        assert r.native(["-d", "../wt"])?.contains("0 in flat directories")
+        let wt = tmp.join("wt")?
+        compare(r, wt)?
+        assert untagged(r, "$wt/tagged")?
+    }
+}
+
+test "single worker and individual clones report timings" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-single-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        r.env.insert("SAP_NO_BULK", "1")
+        r.env.insert("SAP_PROFILE", "1")
+        r.env.insert("BLOOD_THREADS", "1")
+        for i in 0..20 { std.sys.Fs.write("${r.dir}/dir/$i", Vec.filled(8192, i.to_u8()))? }
+        r.commit()?
+        let log = r.native(["-d", "../wt"])?
+        assert log.contains("0 in flat directories")
+        assert log.contains("time workers")
+        compare(r, tmp.join("wt")?)?
+    }
+}
