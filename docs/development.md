@@ -138,7 +138,7 @@ blood test
 (cd tools && BLOOD_NO_VERDICT_CACHE=1 blood test)
 ```
 
-- [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall.
+- [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall. The path validator has a test-only zero-allocation budget. Run `blood test --engine vm --fuzz 1024 -k 'path scanning'` to compare it with a split-based reference on generated paths.
 - The [finite model](../src/lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
 - [Integration tests](../tools/tests) exercise `./git-sap` in disposable repositories. Rebuild the executable first. Disable cached test results because the binary and Git can change independently of the tests.
 - [Benchmark tests](../tools/bench) check the fixtures, workload selection, medians and traces. The benchmarks run separately with `blood run --release` in `tools/`.

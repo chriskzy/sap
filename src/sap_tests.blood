@@ -93,6 +93,10 @@ test "v2 index keeps embedded tabs and newlines" {
     assert (try inventory(data, 20)).is_err()
 }
 
+// Keep the budget off the production function so it can still be inlined.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_path_budget(path: str) -> bool { safe_path(path) }
+
 test "path check rejects traversal at every component" (seed: u64) {
     let prefix = "dir-$seed"
     for bad in ["", ".", "..", ".Git", ".git"] {
@@ -101,7 +105,26 @@ test "path check rejects traversal at every component" (seed: u64) {
         assert !safe_path("$prefix/$bad")
     }
     assert safe_path("$prefix/.gitignore")
-    assert safe_path("$prefix/..notes")
+    assert check_path_budget("$prefix/..notes")
+    assert check_path_budget("nested/long-component-spanning-more-than-24-bytes/λ")
+    assert !check_path_budget("nested/long-component-spanning-more-than-24-bytes/.GiT")
+}
+
+test "path scanning agrees with checking each split component" (seed: u64, mut t: std.Tape) {
+    let parts = ["", ".", "..", ".Git", ".gIT", ".gitignore", ".git ", "git", "a\\b", "λ", "文", "a\nb", "a/b"]
+    let path = ""
+    let count = t.pick(16) + 1
+    for i in 0..count {
+        if i != 0 { path.push("/") }
+        path.push(parts[t.pick(parts.len())])
+    }
+    let valid = true
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." || std.text.eq_ignore_ascii_case(part, ".git") {
+            valid = false
+        }
+    }
+    assert check_path_budget(path) == valid
 }
 
 test "only unconverted text can share after a raw comparison" {
