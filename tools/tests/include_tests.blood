@@ -204,6 +204,18 @@ test "a start point that moves during inclusion stops before registration" {
     }
 }
 
+test "a rejected include discards a claimed spare before registration" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-discard-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let pool = warm(r)?
+        let log = refused_include(r, "missing")?
+        assert log.contains("prewarmed checkout")
+        assert matching(pool, "slot-")?.is_empty()
+    }
+}
+
 test "include reads ignored files at claim time and keeps them out of spare checkouts" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-include-warm-")?

@@ -195,7 +195,9 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
     let watched = matching_branch(repo, warming)
     let stage = scratch(repo)?
     mark(mut timings, "preflight")
-    let counts = try {
+    let counts = {
+        // Only preparation failures can discard the stage unconditionally.
+        errdefer discard(stage)
         let spare: Option<(Stage, Counts)> = if watched.is_empty() { .None } else { take_spare(repo, stage, mut timings) }
         let ready = match move spare {
             .Some((claimed, counts)) => {
@@ -223,11 +225,6 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
         }
         check_signal(watcher)?
         ready
-    } catch {
-        e => {
-            discard(stage)
-            fail e
-        },
     }
     // Handle every failure here. An error escaping this boundary would
     // allow a second `worktree add` against a possibly registered path.
