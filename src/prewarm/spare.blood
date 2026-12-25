@@ -63,8 +63,8 @@ priv fn seal(repo: Repo, stage: Stage, entries: Vec<Entry>, attrs: str, counts: 
 
 priv fn validate_spare(repo: Repo, stage: Stage, mask: u16) -> Counts
     needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { Problem, std.sys.IoError } {
-    let info = "${stage.dir}/ready"
-    let fields = small_text(info).split(" ")
+    let info = small_text("${stage.dir}/ready")
+    let fields = info.split_views(" ")
     if fields.len() != 7 || fields[0] != repo.commit
         || (std.sys.Fs.lstat(stage.tree)?.mode & 0o777) != mask {
         fail Problem { why: "stale spare or different permissions" }

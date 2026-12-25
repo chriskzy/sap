@@ -34,10 +34,11 @@ priv fn branch_tip(ref: str) -> Option<str> needs { std.sys.Process } fails { Pr
 priv fn active_ref(root: str, settings: Warming) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let .Configured(command) = settings else { return .None }
     if !owned_dir(root) { return .None }
-    let fields = small_text("$root/watch").split("\n")
+    let watch = small_text("$root/watch")
+    let fields = watch.split_views("\n")
     if fields.len() != 2 || !fields[0].starts_with("refs/heads/") || !fields[1].starts_with("/")
         || hook_command(fields[0], fields[1]) != command { return .None }
-    .Some(fields[0].clone())
+    .Some(fields[0].to_owned())
 }
 
 priv fn watches(root: str, settings: Warming, ref: str) -> bool needs { std.sys.Fs, std.os.Libc } {
@@ -88,9 +89,9 @@ priv fn unset_hook(key: str, value: str) needs { std.sys.Process } fails { Probl
 priv fn remove_hook(required: bool) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let entries = hook_entries(true)?
     if entries.is_empty() { return }
-    let parts = entries.split("\0")[0].split("\n")
-    if parts.len() == 2 && parts[0] == "hook.sap-prewarm.command" && unedited_hook(parts[1]) {
-        let command = parts[1]
+    let records = entries.split_views("\0")
+    let (key, value) = config_pair(records[0])
+    if key == "hook.sap-prewarm.command" && value is .Some(command) && unedited_hook(command) {
         if entries == hook_records(command) {
             unset_hook("event", "reference-transaction")?
         } else if entries != "hook.sap-prewarm.command\n$command\0" {

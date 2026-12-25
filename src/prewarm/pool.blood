@@ -8,7 +8,7 @@ priv fn small_text(path: str) -> str needs { std.sys.Fs } {
     let data = std.sys.Fs.read_regular_bounded_nofollow(path, 8192) catch {
         std.sys.IoError { .. } => return "",
     }
-    data.to_str() ?? ""
+    data.into_str() ?? ""
 }
 
 priv fn owned_dir(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
@@ -138,7 +138,7 @@ priv fn maintain(root: str, watched: str, watcher: std.sys.SignalWatcher)
     let slot = "$root/slot-0"
     if available(slot, tip) { return }
     if std.sys.Fs.exists(slot)? { fail Problem { why: "unrecognized spare directory: $slot" } }
-    repo.commit = tip.clone()
+    repo.commit = move tip
     let (pid, nonce) = std.sys.Fs.temp_seed("building")
     let building = "$root/building-$pid-$nonce"
     make_private(building)?
@@ -148,7 +148,8 @@ priv fn maintain(root: str, watched: str, watcher: std.sys.SignalWatcher)
     let _ = prepare(repo, stage, watcher, mut timings, .Spare)?
     check_signal(watcher)?
     let (current, setting) = source()?
-    if current.common != repo.common || !watches(root, setting, watched) || branch_tip(watched)? != .Some(tip) {
+    if current.common != repo.common || !watches(root, setting, watched)
+        || branch_tip(watched)? != .Some(move repo.commit) {
         fail Problem { why: "branch or configuration changed during prewarming" }
     }
     publish(building, slot)?
