@@ -154,7 +154,12 @@ blood build --release -o git-sap
 
 ### Try different command sequences with Tear
 
-The optional [Tear model](../cli.tear.ts) uses `feature/auth` and `feature-auth` to make two branches compete for one folder. It creates a disposable repository per trial, then mixes `new`, `add`, edits, restores, removals and reopens. After each step it checks the branch list, registered worktrees, file contents and original index. Tear chooses the command order. macOS schedules the processes and file operations.
+The optional [Tear tests](../cli.tear.ts) create a disposable repository per trial. Tear chooses the command order. macOS schedules the processes and file operations.
+
+- `sap-worktrees` makes `feature/auth` and `feature-auth` compete for one folder. It mixes `new`, `add`, edits, restores, removals and reopens.
+- `sap-branches` starts a branch at `origin/main` or `HEAD~1`, moves the remote-tracking ref and edits ignored files in either worktree. Reopening must preserve the branch tip and upstream while `--include` copies the current source files. A missing directory must leave no branch, destination or private stage.
+
+Both models check the branches, registered worktrees, file contents and original index after every step.
 
 From `sap/` with Node.js, npm and Bun installed:
 
@@ -166,4 +171,4 @@ cp cli.tear.ts "$suite/"
 PATH="$PWD:$PATH" "$suite/node_modules/.bin/tear" test "$suite/cli.tear.ts" --seed 731 --runs 64
 ```
 
-To replay a failure, replace `--seed 731 --runs 64` with `--replay <token> --twice`. The [Tear CLI](https://github.com/anomalyco/tear) prints the token with the failing steps. The integration suite includes the collision regression and runs without Tear.
+To run one model, add `--test sap-worktrees` or `--test sap-branches`. To replay a failure, replace `--seed 731 --runs 64` with `--test <id> --replay <token> --twice`. The [Tear CLI](https://github.com/anomalyco/tear) prints the ID and token with the failing steps. The integration suite runs without Tear.
