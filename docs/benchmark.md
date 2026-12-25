@@ -113,6 +113,24 @@ The [inputs and reproduction guide](../twig-results/README.md) includes the pins
 
 ## Optimizing Sap
 
+### Spreading file work across directories
+
+On Pulumi docs, eight consecutive file claims used to span 1.94 directories on average. With [interleaving](development.md#profile-a-checkout), all 14,803 groups of eight consecutive claims spanned eight directories. This may reduce contention on APFS. Workers can still finish in any order.
+
+The table compares directory order with interleaving. Both Blood 0.0.23 release builds used eight workers on the same M1 Pro with the [same inputs](../twig-results/README.md). We alternated which build ran first over eight warm-cache rounds per repository, with profiling on and prewarming off. On Pulumi we ran 12 more rounds, adding a third build and testing all six orders twice.
+
+| Checkout | Median creation plus first status, before → after | Median time saved per pair | Faster rounds |
+| --- | ---: | ---: | ---: |
+| Pulumi docs | 1,472.6 ms → 1,369.1 ms | 100.5 ms | 19/20 |
+| Axo | 261.8 ms → 248.5 ms | 9.1 ms | 6/8 |
+| `playground` | 592.4 ms → 574.7 ms | 12.4 ms | 7/8 |
+
+We calculated savings within each round before taking the median. On Pulumi the file worker phase alone saved a median 96.1 ms per pair. On Axo one of the six wins was less than 0.1 ms.
+
+The third build was a prototype that copied jobs into a second list, interleaving 12 sections. Computing each position as needed with one section per worker was faster in 9 of 12 rounds and avoids that allocation.
+
+All 84 timed worktrees and nine warm-ups passed the [same checks](../twig-results/README.md#what-the-harness-checks). All builds shared the same number of files and used the same private space on each repository.
+
 ### Avoiding a second read of LF text
 
 Sap used to leave the index’s stat fields empty for every clone subject to LF normalization. That made `git update-index` read those files again. Sap now checks for carriage returns while [hashing the clone](../src/checkout/blob.blood). If the bytes match the commit and there are no carriage returns, LF normalization can’t change the file. Sap fills the stat fields. Git still checks files containing carriage returns and handles other conversions.

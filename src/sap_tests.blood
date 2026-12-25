@@ -126,6 +126,28 @@ test "keep Git's text check when CR and LF straddle read buffers" {
     }
 }
 
+test "workers alternate between sections, including an uneven last round" {
+    let order = [job_index(i, 10, 3) for i in 0..10]
+    assert order == [0u64, 4, 7, 1, 5, 8, 2, 6, 9, 3]
+    for i in 0..8 {
+        assert job_index(i, 64, 8) == i * 8
+        assert job_index(i, 64, 1) == i
+    }
+}
+
+test "each planned file is claimed exactly once at every pool width" {
+    for files in 1..129 {
+        for workers in 1..(files + 1) {
+            let seen = Vec.filled(files, false)
+            for claim in 0..files {
+                let i = job_index(claim, files, workers)
+                assert i < files && !seen[i]
+                seen[i] = true
+            }
+        }
+    }
+}
+
 test "a bulk clone requires exactly the expected regular files" {
     let names: Set<str> = Set.new()
     let _ = names.insert("only")

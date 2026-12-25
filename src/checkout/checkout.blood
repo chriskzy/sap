@@ -71,10 +71,20 @@ priv fn verify_clone(job: Job, dest: str, oid: [u8], mode: u16, mut buffer: std.
     .Some(Clone { id: job.id, stat, refresh: blob is .RefreshText })
 }
 
+// The plan groups files by directory. Split it into one contiguous section
+// per worker and take turns across sections so adjacent claims tend to land
+// in different directories. The first `files % workers` sections get one
+// extra file. A single shared cursor keeps faster workers pulling more work.
+priv fn job_index(claim: u64, files: u64, workers: u64) -> u64 {
+    let section = claim % workers
+    let start = section * (files / workers) + std.num.min(section, files % workers)
+    start + claim / workers
+}
+
 // Workers pull the next available file as they finish. Only the caller
 // touches the index; every worker has its own bounded scratch space.
 priv fn batch(repo: Repo, stage: Stage, entries: Vec<Entry>, index: [u8], ids: Vec<Job>, mask: u16,
-              cursor: std.sync.Atomic<u64>, profile: bool)
+              cursor: std.sync.Atomic<u64>, workers: u64, profile: bool)
     -> Vec<Clone> needs { std.os.Libc, Darwin, std.sys.FsSys, std.sys.Stdio }
     fails { Problem, std.os.Errno } {
     let clock = timer(profile)
@@ -83,8 +93,9 @@ priv fn batch(repo: Repo, stage: Stage, entries: Vec<Entry>, index: [u8], ids: V
     let buffer = std.bytes.Bytes.new()
     let kept: Vec<Clone> = []
     loop {
-        let i = cursor.fetch_add(1, .Relaxed)
-        if i >= ids.len() { break }
+        let claim = cursor.fetch_add(1, .Relaxed)
+        if claim >= ids.len() { break }
+        let i = job_index(claim, ids.len(), workers)
         let id = ids[i].id
         let path: view str = entries[id].path
         let dest = "${stage.tree}/$path"
@@ -142,7 +153,7 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     let cursor = std.sync.Atomic.new(0u64)
     let jobs = Vec.filled(workers, 0u64)
     let results: Vec<Result<Vec<Clone>, Problem>> = std.tasks.par_map(jobs.view_of()) { _ =>
-        try { .Ok(batch(repo, stage, entries, index, ids, mask, cursor, profile)?) } catch {
+        try { .Ok(batch(repo, stage, entries, index, ids, mask, cursor, workers, profile)?) } catch {
             std.os.Errno { code } => .Err(Problem { why: "cannot verify clone (errno $code)" }),
             Problem { why } => .Err(Problem { why }),
         }

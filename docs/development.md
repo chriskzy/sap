@@ -99,6 +99,15 @@ The [timer](../src/profile.blood) uses a monotonic clock and writes to stderr. `
 
 Sap uses Blood’s pool width, which defaults to one worker per available logical CPU. It starts at most one file worker per eligible file. Set `BLOOD_THREADS=4` before `git sap new` or the [local benchmark](benchmark.md#run-the-local-benchmark) to override the width. Background refills still use at most two workers.
 
+The plan groups files by directory. Sap divides the list into as many sections as there are file workers, then takes one file from each section in turn. With eight folders of eight files and eight workers, the first eight claims look like this:
+
+```text
+Directory order   A1  A2  A3  A4  A5  A6  A7  A8
+Interleaved       A1  B1  C1  D1  E1  F1  G1  H1
+```
+
+This spreads filesystem work across directories when the layout allows. All workers share one cursor. A worker can claim its next file while another is still verifying a large file.
+
 ## Test
 
 After [building locally](#build-locally), run these on APFS with Git 2.54 or later:
