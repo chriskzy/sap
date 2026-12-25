@@ -27,7 +27,10 @@ priv fn ancestors(root: str, groups: Map<str, Vec<u64>>) -> Set<str>
 }
 
 @derive(Copy)
-priv struct Job { id: u64, cloned: bool, text: bool }
+priv enum CloneMethod { PerFile, Directory }
+
+@derive(Copy)
+priv struct Job { id: u64, method: CloneMethod, text: bool }
 
 priv fn plan(repo: Repo, stage: Stage, entries: Vec<Entry>, policy: Policy, mask: u16, bulk: bool)
     -> Vec<Job> needs { std.sys.Fs, std.tasks.Tasks, std.os.Libc, Darwin, std.sys.FsSys } fails { std.sys.IoError, Problem } {
@@ -43,17 +46,18 @@ priv fn plan(repo: Repo, stage: Stage, entries: Vec<Entry>, policy: Policy, mask
     }
     let parents = ancestors(stage.tree, groups)?
     let groups_list = groups.into_entries()
-    let results: Vec<Result<bool, Problem>> = std.tasks.par_map_dynamic(groups_list.view_of(), 1) { group =>
+    let results: Vec<Result<CloneMethod, Problem>> = std.tasks.par_map_dynamic(groups_list.view_of(), 1) { group =>
         let (dir, ids) = group
         try {
             if dir.is_empty() || parents.contains(dir) {
-                .Ok(false)
+                .Ok(.PerFile)
             } else {
                 let dest = "${stage.tree}/$dir"
-                let copied = bulk && ids.len() >= 4
-                    && clone_leaf("${repo.root}/$dir", dest, entries, ids, mask)?
-                if !copied { std.sys.Fs.create_dir(dest)? }
-                .Ok(copied)
+                let method: CloneMethod = if bulk && ids.len() >= 4 {
+                    clone_leaf("${repo.root}/$dir", dest, entries, ids, mask)?
+                } else { .PerFile }
+                if method is .PerFile { std.sys.Fs.create_dir(dest)? }
+                .Ok(method)
             }
         } catch {
             std.sys.IoError { path, kind } => .Err(Problem { why: "$path: ${kind.message()}" }),
@@ -61,13 +65,12 @@ priv fn plan(repo: Repo, stage: Stage, entries: Vec<Entry>, policy: Policy, mask
         }
     }
     let jobs: Vec<Job> = Vec.with_capacity(entries.len())
-    for i in 0..results.len() {
-        let cloned = match results[i] {
-            .Ok(ok) => ok,
-            .Err(e) => fail e.clone(),
-        }
+    let i = 0u64
+    for result in move results {
+        let method = result?
         let (_, ids) = groups_list[i]
-        for id in ids { jobs.push(Job { id, cloned, text: policy.text.contains(entries[id].path) }) }
+        for id in ids { jobs.push(Job { id, method, text: policy.text.contains(entries[id].path) }) }
+        i += 1
     }
     jobs
 }

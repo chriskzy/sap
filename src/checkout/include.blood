@@ -78,11 +78,6 @@ priv struct IncludedDir {
     children: Vec<(str, std.sys.Stat)>,
 }
 
-priv fn open_dir(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
-    let fd = std.os.open(path, O_NOFOLLOW_ANY | std.os.o_directory(), 0)?
-    std.os.DirFd.from_raw(std.os.into_raw(move fd))
-}
-
 // Keep the original relative spelling. Check the actual target separately
 // once all siblings exist: a symlink before ".." can defeat a lexical check.
 priv fn stays_inside(target: str, depth: u64) -> bool {

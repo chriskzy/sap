@@ -292,8 +292,9 @@ test "each planned file is claimed exactly once at every pool width" {
 }
 
 test "a bulk clone requires exactly the expected regular files" {
-    let names: Set<str> = Set.new()
-    let _ = names.insert("only")
+    let name: view str = "only"
+    let names: Set<view str> = Set.new()
+    let _ = names.insert(move name)
     let file = std.sys.DirEntry { name: "only", kind: .File }
     assert exact_files(names, [file.clone()])
     assert !exact_files(names, [])
@@ -301,6 +302,37 @@ test "a bulk clone requires exactly the expected regular files" {
     assert !exact_files(names, [std.sys.DirEntry { name: "other", kind: .File }])
     assert !exact_files(names, [std.sys.DirEntry { name: "only", kind: .Symlink }])
     assert !exact_files(names, [std.sys.DirEntry { name: "only", kind: .Dir }])
+}
+
+test "a directory clone checks the same filenames before and after copying" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-leaf-")?
+        defer tmp.close()?
+        let base = std.sys.Fs.resolve(tmp.path())?
+        let src = "$base/source"
+        let dst = "$base/clone"
+        std.sys.Fs.create_dir(src)?
+        let mode = std.sys.Fs.stat(src)?.mode & 0o777
+        let entries: Vec<Entry> = []
+        let ids: Vec<u64> = [0, 1, 2, 3]
+        let stem = "long filename with spaces and λ"
+        for id in ids {
+            let name = "$stem-$id"
+            std.sys.write_text("$src/$name", "data")?
+            entries.push(Entry { path: "source/$name", mode: 0o666, offset: 0 })
+        }
+        std.sys.write_text("$src/untracked", "private")?
+        assert clone_leaf(src, dst, entries, ids, mode)? is .PerFile
+        assert !std.sys.Fs.exists(dst)?
+        std.sys.Fs.remove("$src/untracked")?
+        assert clone_leaf(src, dst, entries, ids, mode)? is .Directory
+        let dir = open_dir(src)?
+        defer dir.close_quiet()
+        let .Some(names) = eligible_leaf(dir, entries, ids, mode)? else { fail Problem { why: "ineligible source" } }
+        assert intact_leaf(dst, names, mode)?
+        std.sys.Fs.rename("$dst/$stem-2", "$dst/other")?
+        assert !intact_leaf(dst, names, mode)?
+    }
 }
 
 test "exclusive publish never replaces a competing file or symlink" {

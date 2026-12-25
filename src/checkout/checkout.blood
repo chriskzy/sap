@@ -98,7 +98,7 @@ priv fn batch(repo: Repo, stage: Stage, entries: Vec<Entry>, index: [u8], ids: V
         let path: view str = entries[id].path
         let dest = "${stage.tree}/$path"
         let mode = entries[id].mode & mask
-        if !ids[i].cloned {
+        if ids[i].method is .PerFile {
             let start = if profile { std.perf.now_ns() } else { 0 }
             let copied = clone_file("${repo.root}/$path", dest)?
             if profile { cloning += std.perf.now_ns() - start }
@@ -201,7 +201,7 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     mark(mut timings, "diff-index")
     let bulk: u64 = 0
     for job in ids {
-        if job.cloned { bulk += 1 }
+        if job.method is .Directory { bulk += 1 }
     }
     let counts = Counts { shared: count, total: entries.len(), bulk }
     if purpose is .Spare { seal(repo, stage, entries, attrs, counts)? }
