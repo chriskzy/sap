@@ -31,9 +31,11 @@ Suppose you’ve edited `README.md` and left a large `assets` folder untouched. 
 
 For sharing, choose a **new folder on the same APFS volume**. For example, `git sap new -b feature/ui ../ui origin/main` starts at your local `origin/main` without fetching. Sap looks for matching files in the worktree you ran it from. It passes `origin/main` through to Git so your usual branch tracking settings apply.
 
-Sap rechecks explicit revisions other than `HEAD` just before registration. If a name is ambiguous or the revision has moved, Sap hands the original request to `git worktree add`. Git also handles existing empty destinations, sparse checkouts, submodules, custom filters and some Git settings. With [`--include`](#including-ignored-directories), Sap stops instead of falling back to Git.
+Sap rechecks explicit revisions other than `HEAD` just before registration. If a name is ambiguous or the revision has moved, Sap hands the original request to `git worktree add`. Git also handles existing empty destinations, submodules, custom filters and some Git settings. With [`--include`](#including-ignored-directories), Sap stops instead of falling back to Git.
 
-After installing the files and releasing the index lock, Sap asks Git to run `post-checkout` in the new worktree. The hook receives the null object ID, the checked-out commit and `1`. If the hook fails, the worktree stays registered and Sap returns the failure. Inspect the checkout before retrying.
+For cone and non-cone sparse checkouts with a full index, Sap asks Git to match tracked paths against a snapshot of the worktree’s rules. It clones selected files and uses Git to mark omitted paths with `skip-worktree`. It checks the new worktree’s rules and mode again before installing files. Sparse indexes, extra per-worktree settings and Git versions without `sparse-checkout check-rules` use ordinary Git checkout. Sparse checkouts cannot use prewarming or `--include`.
+
+After installing the files and releasing the index lock, Sap runs the executable `post-checkout` hook located by Git in the new worktree. The hook receives the null object ID, the checked-out commit and `1`. Named post-checkout hooks use ordinary Git checkout. If the hook fails, the worktree stays registered and Sap returns the failure. Inspect the checkout before retrying.
 
 To see how many files Sap cloned or why it used Git, run `SAP_TRACE=1 git sap new --detach ../scratch`.
 

@@ -133,6 +133,11 @@ test "spares follow the branch, checkout attributes and hooks regardless of age"
         assert hooked.contains("prewarmed checkout")
         assert std.sys.Fs.exists(tmp.join("hooked/hook-ran")?)?
         assert std.sys.Fs.exists("$slot/ready")?
+        let _ = r.git(["config", "hook.audit.event", "post-checkout"])?
+        let _ = r.git(["config", "hook.audit.command", "printf x >> named-hook-ran; :"])?
+        let delegated = r.trace(["sap", "new", "-d", "../named"])?
+        assert delegated.contains("git worktree add")
+        assert text(tmp.join("named/named-hook-ran")?)? == "x"
     }
 }
 

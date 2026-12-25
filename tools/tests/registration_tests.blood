@@ -139,6 +139,7 @@ test "a failing post-checkout hook sees the installed revision and runs once" {
         let _ = r.git(["config", "core.hooksPath", hooks.clone()])?
         script("$hooks/post-checkout", r#"set -eu
 test -f keep
+test -z "${GIT_DIR+x}"
 test ! -e later
 test ! -e "$(git rev-parse --git-path index.lock)"
 test -z "$(git status --porcelain)"

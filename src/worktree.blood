@@ -31,10 +31,12 @@ priv fn config_pair(pair: str) -> (view str, Option<view str>) from { pair } {
 priv fn compatible_setting(key: str, value: str) -> bool {
     match key {
         "core.eol" => value == "lf" || value == "native",
-        "core.autocrlf" | "core.sparsecheckout" | "worktree.guessremote" =>
+        "core.sparsecheckout" | "core.sparsecheckoutcone" | "extensions.worktreeconfig" =>
+            std.text.eq_ignore_ascii_case(value, "true") || std.text.eq_ignore_ascii_case(value, "false"),
+        "core.autocrlf" | "index.sparse" | "worktree.guessremote" =>
             std.text.eq_ignore_ascii_case(value, "false"),
         _ => key.starts_with("hook.") && key.ends_with(".event")
-            && (value == "reference-transaction" || value == "post-checkout"),
+            && value == "reference-transaction",
     }
 }
 
@@ -71,13 +73,12 @@ priv fn source(start: Start = .Head) -> (Repo, Warming)
         inspect(".", start)?,
         capture(git([
             "config", "--null", "--get-regexp",
-            "^(core\\.(repositoryformatversion|autocrlf|eol|sparsecheckout|worktree|symlinks)|hook\\..+\\.event|hook\\.sap-prewarm\\.(command|enabled)|worktree\\.guessremote)$",
+            "^(core\\.(repositoryformatversion|autocrlf|eol|sparsecheckout|sparsecheckoutcone|worktree|symlinks)|index\\.sparse|extensions\\.worktreeconfig|hook\\..+\\.event|hook\\.sap-prewarm\\.(command|enabled)|worktree\\.guessremote)$",
         ]))?,
     }
-    if std.sys.Fs.exists("${repo.admin}/config.worktree")? {
-        fail Problem { why: "per-worktree config" }
-    }
     let warming = check_config(config)?
+    repo.sparse = sparse_checkout(repo, config)?
+    if repo.sparse.is_some() { warming = .Disabled }
     if enabled("SAP_NO_POOL") || enabled("SAP_NO_BULK") || enabled("SAP_NO_CLONE") { warming = .Disabled }
     (repo, warming)
 }
@@ -157,6 +158,20 @@ priv fn install(repo: Repo, stage: Stage, dest: str)
     if std.sys.Fs.resolve(back)? != "$dest/.git" {
         fail Problem { why: "worktree registration points elsewhere" }
     }
+    if repo.sparse is .None && std.sys.Fs.exists("${target.admin}/config.worktree")? {
+        fail Problem { why: "per-worktree config changed during registration" }
+    }
+    if repo.sparse is .Some(expected) {
+        let config = capture(git([
+            "-C", dest.clone(), "config", "--null", "--get-regexp",
+            "^(core\\.(sparsecheckout|sparsecheckoutcone)|index\\.sparse|extensions\\.worktreeconfig)$",
+        ]))?
+        let _ = check_config(config)?
+        let actual = sparse_checkout(target, config)?
+        if !(actual is .Some(found) && found.cone == expected.cone && fingerprint(found.rules) == fingerprint(expected.rules)) {
+            fail Problem { why: "sparse checkout changed during registration" }
+        }
+    }
     let index = "${target.admin}/index"
     let lock = "$index.lock"
     let fd = std.sys.Fs.open(lock, .CreateNew)?
@@ -198,6 +213,9 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
     let timings = timer(enabled("SAP_PROFILE"))
     let (repo, warming) = preflight(req)?
     let dest = std.sys.Fs.resolve(req.path)?
+    if repo.sparse.is_some() && !dirs.is_empty() {
+        fail Problem { why: "sparse checkout cannot include ignored directories" }
+    }
     let watched = matching_branch(repo, warming)
     let stage = scratch(repo)?
     mark(mut timings, "preflight")
@@ -212,7 +230,7 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
             },
             .None => {
                 let purpose: Preparation = if dirs.is_empty() { .Normal } else { .WithIncludes }
-                prepare(repo, stage, watcher, mut timings, purpose)?
+                prepare(repo, stage, watcher, mut timings, purpose, repo.sparse)?
             },
         }
         if !dirs.is_empty() {

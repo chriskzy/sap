@@ -1,0 +1,30 @@
+namespace sap
+
+// Only use full indexes with sparse rules Git can copy at registration.
+priv fn sparse_checkout(repo: Repo, config: str) -> Option<SparseCheckout>
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let active = false
+    let cone = true
+    let per_tree = false
+    for pair in config.split_views("\0") {
+        let (key, value) = config_pair(pair)
+        let on = value is .Some(v) && std.text.eq_ignore_ascii_case(v, "true")
+        match key {
+            "core.sparsecheckout" => active = on,
+            "core.sparsecheckoutcone" => cone = on,
+            "extensions.worktreeconfig" => per_tree = on,
+            _ => {},
+        }
+    }
+    let path = "${repo.admin}/config.worktree"
+    if !active && !std.sys.Fs.exists(path)? { return .None }
+    if !active || !per_tree { fail Problem { why: "unsupported per-worktree config" } }
+    let keys = capture(git(["config", "--file", path.clone(), "--name-only", "--null", "--list"]))?
+    for key in keys.split_views("\0") {
+        if !key.is_empty() && key != "core.sparsecheckout" && key != "core.sparsecheckoutcone" && key != "index.sparse" {
+            fail Problem { why: "unsupported per-worktree config" }
+        }
+    }
+    let rules = std.sys.Fs.read_regular_bounded_nofollow("${repo.admin}/info/sparse-checkout", 1024 * 1024)?
+    .Some(SparseCheckout { cone, rules: move rules })
+}

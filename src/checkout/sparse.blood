@@ -1,0 +1,35 @@
+namespace sap
+
+priv struct SparseCheckout {
+    cone: bool,
+    rules: std.bytes.Bytes,
+}
+
+priv fn sparse_paths(repo: Repo, stage: Stage, entries: Vec<Entry>, sparse: SparseCheckout) -> Set<str>
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    // Match the same snapshot that installation will compare with Git's copy.
+    let rules = "${stage.dir}/sparse-rules"
+    std.sys.Fs.write_atomic(rules, sparse.rules)?
+    let paths = std.bytes.Bytes.new()
+    for entry in entries {
+        paths.push_str(entry.path)
+        paths.push_byte(0)
+    }
+    let cmd = git([
+        "-C", repo.root.clone(), "sparse-checkout", "check-rules", "-z",
+        if sparse.cone { "--cone" } else { "--no-cone" }, "--rules-file", move rules,
+    ])
+    let matches = feed(cmd, paths)?
+    if !matches.is_empty() && !matches.ends_with("\0") {
+        fail Problem { why: "invalid Git sparse checkout response" }
+    }
+    let selected: Set<str> = Set.new()
+    for path in matches.split_views("\0") {
+        if !path.is_empty() { let _ = selected.insert_str_view(path) }
+    }
+    selected
+}
+
+priv fn in_checkout(path: str, selected: Option<Set<str>>) -> bool {
+    if selected is .Some(paths) { paths.contains(path) } else { true }
+}

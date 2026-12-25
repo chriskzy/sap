@@ -119,11 +119,12 @@ priv fn batch(repo: Repo, stage: Stage, entries: Vec<Entry>, index: [u8], ids: V
 @derive(Copy)
 priv struct Counts { shared: u64, total: u64, bulk: u64 }
 
-priv fn attributes(stage: Stage, entries: Vec<Entry>) -> str
+priv fn attributes(stage: Stage, entries: Vec<Entry>, selected: Option<Set<str>> = .None) -> str
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let size = entries.fold(0u64) { total, entry => total + entry.path.len() + 1 }
     let paths = std.bytes.Bytes.with_capacity(size)
     for entry in entries {
+        if !in_checkout(entry.path, selected) { continue }
         paths.push_str(entry.path)
         paths.push_byte(0)
     }
@@ -133,21 +134,25 @@ priv fn attributes(stage: Stage, entries: Vec<Entry>) -> str
 @derive(Copy)
 priv enum Preparation { Normal, WithIncludes, Spare }
 
-priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut timings: Timer, purpose: Preparation)
+priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut timings: Timer, purpose: Preparation,
+                sparse: Option<SparseCheckout> = .None)
     -> Counts needs { Checkout }
     fails { Problem, std.sys.IoError, Cancelled } {
     std.sys.Fs.create_dir(stage.tree)?
     let mask = std.sys.Fs.stat(stage.tree)?.mode & 0o777
-    let _ = capture(staged(stage, ["read-tree", repo.commit.clone()]))?
+    let _ = capture(staged(stage, ["read-tree", "--no-sparse-checkout", repo.commit.clone()]))?
     mark(mut timings, "read-tree")
     let index = std.bytes.Bytes.from_vec(std.sys.Fs.read(stage.index)?)
     let width = repo.commit.len() / 2
     let entries = inventory(index, width)?
     mark(mut timings, "inventory")
-    let attrs = attributes(stage, entries)?
+    let selected: Option<Set<str>> = if sparse is .Some(settings) {
+        .Some(sparse_paths(repo, stage, entries, settings)?)
+    } else { .None }
+    let attrs = attributes(stage, entries, selected)?
     let policy = conversions(attrs)?
     mark(mut timings, "attributes")
-    let ids = plan(repo, stage, entries, policy, mask, !enabled("SAP_NO_BULK"))?
+    let ids = plan(repo, stage, entries, policy, mask, !enabled("SAP_NO_BULK"), selected)?
     let workers = std.num.min(std.tasks.Tasks.width(), ids.len())
     check_signal(watcher)?
     mark(mut timings, "plan")
@@ -178,11 +183,20 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     // the requested ignored directories into this stage.
     if count == 0 && !(purpose is .WithIncludes) { fail Problem { why: "no reusable regular files" } }
     let paths = std.bytes.Bytes.new()
+    let skipped = std.bytes.Bytes.new()
+    let total = entries.len()
     for i in 0..entries.len() {
-        if !shared[i] {
+        if !in_checkout(entries[i].path, selected) {
+            skipped.push_str(entries[i].path)
+            skipped.push_byte(0)
+            total -= 1
+        } else if !shared[i] {
             paths.push_str(entries[i].path)
             paths.push_byte(0)
         }
+    }
+    if selected is .Some(matches) && total != matches.len() {
+        fail Problem { why: "unexpected paths from Git sparse checkout" }
     }
     if !paths.is_empty() {
         let _ = feed(staged(stage, ["checkout-index", "-z", "--stdin"]), paths)?
@@ -196,6 +210,10 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     // leave the durability of the final rewrite to Git.
     std.sys.Fs.write_atomic(stage.index, index)?
     mark(mut timings, "write")
+    // Git may add extended index entries here, after Sap has finished editing stat data.
+    if !skipped.is_empty() {
+        let _ = feed(staged(stage, ["update-index", "--skip-worktree", "-z", "--stdin"]), skipped)?
+    }
     let _ = capture(staged(stage, ["update-index", "--really-refresh", "--force-write-index"]))?
     mark(mut timings, "refresh")
     let _ = capture(staged(stage, ["diff-index", "--quiet", "--cached", repo.commit.clone(), "--"]))?
@@ -204,7 +222,7 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     for job in ids {
         if job.method is .Directory { bulk += 1 }
     }
-    let counts = Counts { shared: count, total: entries.len(), bulk }
+    let counts = Counts { shared: count, total, bulk }
     if purpose is .Spare { seal(repo, stage, entries, attrs, counts)? }
     counts
 }

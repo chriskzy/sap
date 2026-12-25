@@ -145,7 +145,7 @@ test "a raw CRLF match still needs a Git refresh after enabling LF" {
     }
 }
 
-test "filters and sparse checkout still delegate to Git with a revision" {
+test "filters still delegate to Git with a revision" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-delegate-")?
         defer tmp.close()?
@@ -157,8 +157,6 @@ test "filters and sparse checkout still delegate to Git with a revision" {
         std.sys.Fs.remove("${r.dir}/.gitattributes")?
         r.commit()?
         assert r.trace(["sap", "new", "-d", "../filtered", "HEAD~1"])?.contains("checkout filter")
-        let _ = r.git(["sparse-checkout", "set", "dir"])?
-        assert r.trace(["sap", "new", "-d", "../sparse", "main"])?.contains("git worktree add")
     }
 }
 

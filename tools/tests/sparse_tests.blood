@@ -1,0 +1,95 @@
+namespace tools
+
+test "cone checkout clones selected files and retains Git's skip-worktree bits" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-cone-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        std.sys.Fs.make_dir_all("${r.dir}/excluded")?
+        put("${r.dir}/excluded/secret", "tracked\n")?
+        r.commit()?
+        let _ = r.git(["sparse-checkout", "set", "--no-sparse-index", "dir"])?
+        put("${r.dir}/file", "dirty donor\n")?
+        std.sys.Fs.make_dir_all("${r.dir}/excluded")?
+        put("${r.dir}/excluded/secret", "tracked\n")?
+        let donor = tmp.join("original repo/.git/index")?
+        let original_index = std.sys.Fs.read(donor)?
+        let wt = tmp.join("sparse")?
+        let _ = r.native(["--detach", wt.clone(), "main"])?
+        assert std.sys.Fs.read(donor)? == original_index
+        compare(r, wt)?
+        assert r.at(wt).git(["ls-files", "-t"])?.contains("S excluded/secret\n")
+        assert !std.sys.Fs.exists("$wt/excluded")?
+        assert text("$wt/file")? == "one\n"
+        assert allocation("$wt/keep")?.clone_id == allocation("${r.dir}/keep")?.clone_id
+    }
+}
+
+test "non-cone rules come from a linked donor and preserve newline paths" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-noncone-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let unusual = "a\nname"
+        put("${r.dir}/dir/$unusual", "tracked\n")?
+        r.commit()?
+        let donor = tmp.join("linked")?
+        let _ = r.git(["worktree", "add", "--detach", donor.clone()])?
+        let linked = r.at(donor)
+        let _ = linked.git(["sparse-checkout", "set", "--no-cone", "/keep", "/dir/*", "!/dir/tool"])?
+        let wt = tmp.join("sparse")?
+        let baseline = tmp.join("baseline")?
+        let _ = linked.native(["--detach", wt.clone()])?
+        let _ = linked.git(["worktree", "add", "--detach", baseline.clone()])?
+        assert contents(wt)? == contents(baseline)?
+        assert text("$wt/dir/$unusual")? == "tracked\n"
+        assert !std.sys.Fs.exists("$wt/dir/tool")?
+        let target = r.at(wt)
+        assert target.git(["ls-files", "-t", "-z"])? == r.at(baseline).git(["ls-files", "-t", "-z"])?
+        assert target.git(["status", "--porcelain", "-z"])?.is_empty()
+        assert target.git(["config", "--worktree", "--bool", "core.sparseCheckoutCone"])?.trim() == "false"
+        assert std.sys.Fs.exists("${r.dir}/dir/tool")?
+    }
+}
+
+test "sparse checkout with a sparse index falls back to Git" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-sparse-index-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["sparse-checkout", "set", "--sparse-index", "dir"])?
+        let wt = tmp.join("sparse")?
+        let log = r.trace(["sap", "new", "--detach", wt.clone()])?
+        assert log.contains("git worktree add") && !log.contains("sap: APFS:")
+        compare(r, wt)?
+    }
+}
+
+test "sparse checkout refuses includes before registration" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-sparse-include-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["sparse-checkout", "set", "--no-sparse-index", "dir"])?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        put("${r.dir}/cache/ignored", "local\n")?
+        let wt = tmp.join("sparse")?
+        let log = r.reject(["sap", "new", "--include", "cache", "--detach", wt.clone()])?
+        assert log.contains("--include") && log.contains("sparse")
+        assert !std.sys.Fs.exists(wt)?
+    }
+}
+
+test "sparse rules changed during registration prevent installation" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-sparse-register-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["sparse-checkout", "set", "--no-sparse-index", "dir"])?
+        let log = after_registration(r, tmp.path(), "echo changed > .git/worktrees/wt/info/sparse-checkout")?
+        assert log.contains("sparse checkout changed") && log.contains("Inspect")
+        assert std.sys.Fs.exists(tmp.join("wt/.git")?)?
+        assert !std.sys.Fs.exists(tmp.join("wt/keep")?)?
+        assert matching("${r.dir}/.git", "sap-stage-")?.len() == 1
+    }
+}

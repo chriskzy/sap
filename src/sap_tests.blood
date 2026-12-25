@@ -66,7 +66,7 @@ test "include detects file edits and directory additions after copying" {
         let tmp = std.r#test.TempDir.with_prefix("sap-recheck-")?
         defer tmp.close()?
         let root = std.sys.Fs.resolve(tmp.path())?
-        let repo = Repo { root: root.clone(), admin: "", common: "", commit: "" }
+        let repo = Repo { root: root.clone(), admin: "", common: "", commit: "", sparse: .None }
         let stage = stage_at(repo, "$root/stage")
         let device = std.sys.Fs.stat(root)?.dev
         std.sys.Fs.make_dir_all("$root/cache")?
@@ -172,12 +172,13 @@ test "only unconverted text can share after a raw comparison" {
 }
 
 test "checkout settings require a recognized key and a single supported value" {
-    for key in ["core.autocrlf", "core.sparsecheckout", "worktree.guessremote"] {
+    for key in ["core.autocrlf", "index.sparse", "worktree.guessremote"] {
         assert check_config("$key\nFALSE\0")? is .Available
         for value in ["", "\ntrue", "\nfalse\ntrue"] {
             assert (try check_config("$key$value\0")).is_err()
         }
     }
+    assert check_config("core.sparsecheckout\ntrue\0core.sparsecheckoutcone\nfalse\0")? is .Available
     assert check_config("core.eol\nlf\0core.eol\nnative\0")? is .Available
     assert (try check_config("core.eol\ncrlf\0")).is_err()
 }
@@ -213,7 +214,7 @@ test "only a configured Sap ref hook can enable prewarming" {
         assert check_config("$config$key\nfalse\0")? is .Disabled
         assert check_config("$key\nfalse\0$config$key\nTRUE\0")? is .Configured("cmd")
     }
-    assert check_config("hook.other.event\npost-checkout\0")? is .Available
+    assert (try check_config("hook.other.event\npost-checkout\0")).is_err()
     assert (try check_config("hook.other.event\npost-index-change\0")).is_err()
 }
 

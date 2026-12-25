@@ -34,13 +34,20 @@ priv fn worktree(action: str, args: Vec<str>, register: bool)
     foreground(git(move argv))?
 }
 
+// Unlike worktree add, git hook run exports GIT_DIR in linked worktrees.
+// Let the hook discover the repository from its working directory instead.
 priv fn post_checkout(dest: str, commit: str)
-    -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
-    let old = std.text.repeat("0", commit.len())
-    foreground(git([
-        "-C", dest.clone(), "hook", "run", "--ignore-missing", "post-checkout",
-        "--", move old, commit.clone(), "1",
-    ]))?
+    -> u8 needs { std.sys.Process } fails { std.sys.IoError, Problem } {
+    let path = one_line(capture(git([
+        "-C", dest.clone(), "rev-parse", "--path-format=absolute", "--git-path", "hooks/post-checkout",
+    ]))?)?
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = dest.clone()
+    cmd.args = [
+        "-c", r#"if test -x "$1"; then exec "$@" </dev/null >&2; fi"#,
+        "sap", path.clone(), std.text.repeat("0", commit.len()), commit.clone(), "1",
+    ]
+    foreground(cmd)?
 }
 
 priv fn one_line(text: str) -> str fails { Problem } {
@@ -95,6 +102,7 @@ priv struct Repo {
     admin: str,
     common: str,
     commit: str,
+    sparse: Option<SparseCheckout>,
 }
 
 priv fn inspect(dir: str, start: Start = .Head) -> Repo
@@ -123,7 +131,7 @@ priv fn inspect(dir: str, start: Start = .Head) -> Repo
     }
     Repo {
         root: fields[0].to_owned(), admin: fields[1].to_owned(), common: fields[2].to_owned(),
-        commit: fields[3].to_owned(),
+        commit: fields[3].to_owned(), sparse: .None,
     }
 }
 
