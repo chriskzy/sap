@@ -71,6 +71,25 @@ test "include detects file edits and directory additions after copying" {
     }
 }
 
+test "v2 index bounds the entry count before allocating for either object format" {
+    // One-byte names give padded entries of 64 bytes (SHA-1) or 80 (SHA-256).
+    for (width, padded) in [(20u64, 64u64), (32, 80)] {
+        let data: [u8; 124] = [0; 124]
+        std.bytes.store_u32_be_slice(mut data, 0, 0x44495243)
+        std.bytes.store_u32_be_slice(mut data, 4, 2)
+        assert inventory(data[..12 + width], width)?.is_empty()
+        std.bytes.store_u32_be_slice(mut data, 8, 1)
+        std.bytes.store_u32_be_slice(mut data, 36, 0o100644)
+        let start = 12 + 42 + width
+        data[start - 1] = 1
+        data[start] = 'a'
+        let size = 12 + padded + width
+        assert inventory(data[..size], width)?[0].path == "a"
+        std.bytes.store_u32_be_slice(mut data, 8, 0xffffffff)
+        assert (try inventory(data[..size], width)).is_err()
+    }
+}
+
 test "v2 index keeps embedded tabs and newlines" {
     let data: [u8; 104] = [0; 104]
     std.bytes.store_u32_be_slice(mut data, 0, 0x44495243)
