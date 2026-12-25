@@ -202,7 +202,7 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
     let counts = {
         // Only preparation failures can discard the stage unconditionally.
         errdefer discard(stage)
-        let spare: Option<(Stage, Counts)> = if watched.is_empty() { .None } else { take_spare(repo, stage, mut timings) }
+        let spare: Option<(Stage, Counts)> = if watched.is_some() { take_spare(repo, stage, mut timings) } else { .None }
         let ready = match move spare {
             .Some((claimed, counts)) => {
                 stage = move claimed
@@ -242,7 +242,7 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
             1
         },
     }
-    if status == 0 && !watched.is_empty() { replenish(watched) }
+    if status == 0 && watched is .Some(ref) { replenish(ref) }
     status
 }
 

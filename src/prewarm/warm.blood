@@ -15,28 +15,32 @@ priv fn hook_command(ref: str, program: str) -> str {
     "$cmd sap-prewarm-v1-${fingerprint(cmd)}"
 }
 
-priv fn branch_tip(ref: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+priv fn branch_tip(ref: str) -> Option<str> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let result = output(git(["show-ref", "--hash", "--verify", "--", ref.clone()]))?
-    if exit_code(result.status) != 0 { return "" }
-    one_line(std.sys.decode_utf8_lossy(result.stdout))?
+    if exit_code(result.status) != 0 { return .None }
+    .Some(one_line(std.sys.decode_utf8_lossy(result.stdout))?)
 }
 
 // Both the named hook and the private opt-in record must match. A previous
 // automatic pool, a global hook or a late notification cannot opt a repo in.
-priv fn active_ref(root: str, settings: Warming) -> str needs { std.sys.Fs, std.os.Libc } {
-    let .Configured(command) = settings else { return "" }
-    if !owned_dir(root) { return "" }
+priv fn active_ref(root: str, settings: Warming) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Configured(command) = settings else { return .None }
+    if !owned_dir(root) { return .None }
     let fields = small_text("$root/watch").split("\n")
     if fields.len() != 2 || !fields[0].starts_with("refs/heads/") || !fields[1].starts_with("/")
-        || hook_command(fields[0], fields[1]) != command { return "" }
-    fields[0].clone()
+        || hook_command(fields[0], fields[1]) != command { return .None }
+    .Some(fields[0].clone())
 }
 
-priv fn matching_branch(repo: Repo, settings: Warming) -> str
+priv fn watches(root: str, settings: Warming, ref: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    active_ref(root, settings) is .Some(watched) && watched == ref
+}
+
+priv fn matching_branch(repo: Repo, settings: Warming) -> Option<str>
     needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
-    let ref = active_ref(pool_dir(repo), settings)
-    if ref.is_empty() || (branch_tip(ref) ?? "") != repo.commit { return "" }
-    ref
+    let ref = active_ref(pool_dir(repo), settings)?
+    let tip = (branch_tip(ref) ?? .None)?
+    if tip == repo.commit { .Some(ref) } else { .None }
 }
 
 priv fn hook_entries(local: bool) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
@@ -122,7 +126,7 @@ priv fn activate(root: str, ref: str, watcher: std.sys.SignalWatcher)
 priv fn warm(branch: str) -> u8 needs { Checkout } fails { Problem, std.sys.IoError } {
     let ref = "refs/heads/$branch"
     if branch.is_empty() || branch.starts_with("-") || branch == "HEAD"
-        || exit_code(output(git(["check-ref-format", ref.clone()]))?.status) != 0 || branch_tip(ref)?.is_empty() {
+        || exit_code(output(git(["check-ref-format", ref.clone()]))?.status) != 0 || branch_tip(ref)?.is_none() {
         fail Problem { why: "expected an existing local branch. Try git sap warm main." }
     }
     let (repo, settings) = source()?
@@ -179,7 +183,7 @@ priv fn cool() -> u8 needs { Checkout } fails { Problem, std.sys.IoError } {
         if !owned_dir(root) { return }
         remove_hook(true)?
         if std.sys.Fs.exists("$root/watch")? { std.sys.Fs.remove("$root/watch")? }
-        prune(root, "")?
+        prune(root, .None)?
         remove_empty_pool(root)?
     }?
     std.sys.Stdio.eprintln("sap: prewarming off")
