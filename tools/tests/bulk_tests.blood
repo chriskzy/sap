@@ -86,6 +86,25 @@ test "extra entries and nonregular donors prevent directory cloning" {
     }
 }
 
+test "checkout uses the requested pool width up to the number of eligible files" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-width-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        r.env.insert("SAP_PROFILE", "1")
+        r.env.insert("BLOOD_THREADS", "12")
+        // The seed has four regular files and a symlink handled by Git.
+        let small = r.native(["-d", "../small"])?
+        assert small.split("sap: worker ").len() - 1 == 4
+        assert contents(tmp.join("small")?)? == contents(r.dir)?
+        for i in 0..20 { put("${r.dir}/dir/data-$i", "file $i\n")? }
+        r.commit()?
+        let large = r.native(["-d", "../large"])?
+        assert large.split("sap: worker ").len() - 1 == 12
+        compare(r, tmp.join("large")?)?
+    }
+}
+
 test "single worker and individual clones report timings" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-single-")?
@@ -98,6 +117,7 @@ test "single worker and individual clones report timings" {
         r.commit()?
         let log = r.native(["-d", "../wt"])?
         assert log.contains("0 in flat directories")
+        assert log.split("sap: worker ").len() - 1 == 1
         assert log.contains("time workers")
         compare(r, tmp.join("wt")?)?
     }

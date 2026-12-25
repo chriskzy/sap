@@ -135,12 +135,12 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     let policy = conversions(attrs)?
     mark(mut timings, "attributes")
     let ids = plan(repo, stage, entries, policy, mask, !enabled("SAP_NO_BULK"))?
-    let workers = std.num.min(std.tasks.Tasks.width(), 8)
+    let workers = std.num.min(std.tasks.Tasks.width(), ids.len())
     check_signal(watcher)?
     mark(mut timings, "plan")
     let profile = timings.on
     let cursor = std.sync.Atomic.new(0u64)
-    let jobs = Vec.filled(std.num.min(workers, ids.len()), 0u64)
+    let jobs = Vec.filled(workers, 0u64)
     let results: Vec<Result<Vec<Clone>, Problem>> = std.tasks.par_map(jobs.view_of()) { _ =>
         try { .Ok(batch(repo, stage, entries, index, ids, mask, cursor, profile)?) } catch {
             std.os.Errno { code } => .Err(Problem { why: "cannot verify clone (errno $code)" }),

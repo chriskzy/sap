@@ -21,7 +21,7 @@ Suppose you’ve edited `README.md` and left a large `assets` folder untouched. 
 
 1. **Read the commit.** Git builds a [private index](../src/checkout/index.blood) from `HEAD`. Sap reads the paths, modes and blob IDs from this index and asks Git for the checkout attributes. It leaves the source index alone.
 2. **Prepare the directories.** Sap [creates directories in parallel](../src/checkout/plan.blood), one level at a time. A flat directory with at least four eligible files can use one [`fclonefileat`](../src/checkout/darwin.blood) call. Sap checks names and types against the plan before and after the clone. It clones other files individually from open descriptors and never follows symlinks to find a source file.
-3. **Verify the bytes.** Up to eight [Blood workers](../src/checkout/checkout.blood) each take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../src/checkout/blob.blood) with Apple’s CommonCrypto. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
+3. **Verify the bytes.** [Blood workers](../src/checkout/checkout.blood) take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../src/checkout/blob.blood) with Apple’s CommonCrypto. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
 4. **Update the index.** Workers borrow the index read-only. Once they finish, Sap records timestamps and file identity for verified plain files. For paths subject to LF normalization, workers also look for carriage returns while hashing. If they find one, Sap leaves the stat fields empty so Git can check the conversion. Otherwise Git can skip a second read. Git still refreshes and rewrites the index and checks it against the commit.
 5. **Register the worktree.** Git runs `worktree add --no-checkout`. Sap [checks the registration and `HEAD`](../src/worktree.blood), takes the index lock and moves top-level entries and the index into place. Exclusive renames prevent Sap from overwriting files another process created.
 
@@ -97,7 +97,7 @@ SAP_NO_CLONE=1 git sap new -b plain      # use Git for the entire checkout
 
 The [timer](../src/profile.blood) uses a monotonic clock and writes to stderr. `plan` includes directory clones. The worker times overlap and are already included in `workers`. To compare elapsed time, use the phase totals.
 
-Set `BLOOD_THREADS=1`, `4` or `8` before `git sap new` or the [local benchmark](benchmark.md#run-the-local-benchmark) to vary concurrency. Sap uses Blood’s pool width with a cap of eight file workers. See [what changed the timings](benchmark.md#optimizing-sap).
+Sap uses Blood’s pool width, which defaults to one worker per available logical CPU. It starts at most one file worker per eligible file. Set `BLOOD_THREADS=4` before `git sap new` or the [local benchmark](benchmark.md#run-the-local-benchmark) to override the width. Background refills still use at most two workers.
 
 ## Test
 
