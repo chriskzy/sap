@@ -135,9 +135,18 @@ test "only unconverted text can share after a raw comparison" {
     assert (try conversions("x\0filter\0lfs\0")).is_err()
     assert (try conversions("x\0eol\0")).is_err()
     assert (try conversions("x\0eol\0lf")).is_err()
-    assert (try check_config("core.autocrlf\ntrue\0")).is_err()
-    assert (try check_config("core.sparsecheckout\ntrue\0")).is_err()
-    assert check_config("core.autocrlf\nfalse\0")? is .Available
+}
+
+test "checkout settings require a recognized key and a single supported value" {
+    for key in ["core.autocrlf", "core.sparsecheckout", "worktree.guessremote"] {
+        assert check_config("$key\nFALSE\0")? is .Available
+        for value in ["", "\ntrue", "\nfalse\ntrue"] {
+            assert (try check_config("$key$value\0")).is_err()
+        }
+    }
+    assert check_config("core.eol\nlf\0core.eol\nnative\0")? is .Available
+    assert (try check_config("core.eol\ncrlf\0")).is_err()
+    assert (try check_config("core.hookspath\nfalse\0")).is_err()
 }
 
 test "attribute paths outlive the NUL-delimited Git response" {
@@ -163,6 +172,7 @@ test "only a configured Sap ref hook can enable prewarming" {
     assert check_config(event)? is .Available
     assert check_config(hook_records(""))? is .Available
     assert check_config(hook_records("two\nlines"))? is .Available
+    assert check_config("${config}hook.sap-prewarm.command\0")? is .Available
     assert check_config(config)? is .Configured("cmd")
     assert check_config("${event}hook.sap-prewarm.command\ncmd\0")? is .Configured("cmd")
     for key in ["core.symlinks", "hook.sap-prewarm.enabled"] {

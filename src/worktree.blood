@@ -18,43 +18,44 @@ priv fn check_signal(watcher: std.sys.SignalWatcher)
 // A configured hook still needs a matching private watch record.
 priv enum Warming { Disabled, Available, Configured(str) }
 
+// Git can return a bare key or a multiline value. Neither can enable a
+// hook or satisfy a setting that requires a single value.
+priv fn config_pair(pair: str) -> (view str, Option<view str>) from { pair } {
+    let fields = pair.split_views("\n")
+    let value: Option<view str> = if fields.len() == 2 { .Some(fields[1]) } else { .None }
+    (fields[0], value)
+}
+
+// Git runs reference-transaction hooks during registration. Other hook
+// events and unknown checkout settings require Git's ordinary checkout.
+priv fn compatible_setting(key: str, value: str) -> bool {
+    match key {
+        "core.eol" => value == "lf" || value == "native",
+        "core.autocrlf" | "core.sparsecheckout" | "worktree.guessremote" =>
+            std.text.eq_ignore_ascii_case(value, "false"),
+        _ => key.starts_with("hook.") && key.ends_with(".event") && value == "reference-transaction",
+    }
+}
+
 priv fn check_config(text: str) -> Warming fails { Problem } {
     let ref_event = false
     let hook_enabled = true
     let hook: Warming = .Available
     let symlinks = true
-    for pair in text.split("\0") {
+    for pair in text.split_views("\0") {
         if pair.is_empty() { continue }
-        let fields = pair.split("\n")
-        let key = fields[0]
-        if key == "hook.sap-prewarm.enabled" {
-            hook_enabled = fields.len() == 2 && std.text.eq_ignore_ascii_case(fields[1], "true")
-            continue
+        let (key, value) = config_pair(pair)
+        let enabled = value is .Some(v) && std.text.eq_ignore_ascii_case(v, "true")
+        match (key, value) {
+            ("core.repositoryformatversion", _) => {},
+            ("core.symlinks", _) => symlinks = enabled,
+            ("hook.sap-prewarm.enabled", _) => hook_enabled = enabled,
+            ("hook.sap-prewarm.command", .Some(cmd)) if !cmd.is_empty() => hook = .Configured(cmd.to_owned()),
+            ("hook.sap-prewarm.command", _) => hook = .Available,
+            ("hook.sap-prewarm.event", .Some("reference-transaction")) => ref_event = true,
+            (_, .Some(v)) if compatible_setting(key, v) => {},
+            _ => fail Problem { why: "Git configuration: $key" },
         }
-        if key == "hook.sap-prewarm.command" {
-            hook = if fields.len() == 2 && !fields[1].is_empty() {
-                .Configured(fields[1].clone())
-            } else { .Available }
-            continue
-        }
-        // Git still performs the ref transaction, including all its hooks.
-        // Keep delegating checkouts with other configured hook events.
-        if key.starts_with("hook.") && key.ends_with(".event") && fields.len() == 2
-            && fields[1] == "reference-transaction" {
-            if key == "hook.sap-prewarm.event" { ref_event = true }
-            continue
-        }
-        if key == "core.symlinks" {
-            symlinks = fields.len() == 2 && std.text.eq_ignore_ascii_case(fields[1], "true")
-            continue
-        }
-        if key == "core.repositoryformatversion" { continue }
-        if key == "core.eol" && fields.len() == 2 && (fields[1] == "lf" || fields[1] == "native") { continue }
-        if fields.len() == 2 && (key == "core.autocrlf" || key == "core.sparsecheckout"
-            || key == "worktree.guessremote") && std.text.eq_ignore_ascii_case(fields[1], "false") {
-            continue
-        }
-        fail Problem { why: "Git configuration: $key" }
     }
     if !symlinks || !hook_enabled { return .Disabled }
     if ref_event { move hook } else { .Available }
