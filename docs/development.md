@@ -42,7 +42,9 @@ git sap new -b fix/ui ../ui origin/main --include node_modules
 git sap new --detach ../scratch --include web/node_modules --include api/node_modules
 ```
 
-Each `--include` selects one literal directory relative to the current worktree’s root, even from a subdirectory. Choose non-overlapping directories and a destination outside them. Both the current worktree and the new checkout must ignore each directory itself. A rule like `cache/*` that only ignores its contents is insufficient. Sap rejects tracked files inside the selection, including staged additions.
+Each `--include` selects one literal directory relative to the current worktree’s root, even from a subdirectory. Choose non-overlapping directories and a destination outside them. Both the current worktree and the new checkout must ignore each directory itself. A rule like `cache/*` that only ignores its contents is insufficient.
+
+Sap runs three Git checks in parallel: `check-ignore` in each worktree and `ls-files` in the current one. Copying begins only after all three succeed. Tracked files inside the selection, including staged additions, stop the checkout.
 
 **Check the source first.** The first example checks out tracked files from `origin/main` and copies `node_modules` from your current worktree. That directory can contain local secrets or dependencies that don’t match the target commit. Sap runs no installer and checks no dependency versions. Use a clean install if you’re unsure. Generated files with embedded absolute paths can still refer to the original checkout.
 

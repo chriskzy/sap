@@ -92,7 +92,10 @@ test "include needs an ignored directory in both worktrees with no tracked files
         std.sys.Fs.make_dir_all("${r.dir}/cache")?
         std.sys.Fs.make_dir_all("${r.dir}/other")?
         put("${r.dir}/cache/data", "local")?
-        assert refused_include(r, "other")?.contains("not ignored")
+        assert refused_include(r, "other")?.contains("not ignored in the current worktree")
+        let mixed = r.reject(["sap", "new", "-d", "../wt", "--include", "cache", "--include", "other"])?
+        assert mixed.contains("other is not ignored in the current worktree")
+        assert !std.sys.Fs.exists(tmp.join("wt")?)?
         put("${r.dir}/.gitignore", "other/\n")?
         assert refused_include(r, "other")?.contains("new worktree")
         assert refused_include(r)?.contains("current worktree")
@@ -176,6 +179,36 @@ test "include never falls back to a checkout without the requested files" {
     }
 }
 
+test "a Git error in any include check stops before registration" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-check-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        let body = r#"case " $* " in
+            *" --work-tree="*" check-ignore "*) check=target ;;
+            *" check-ignore "*) check=source ;;
+            *" ls-files "*) check=tracked ;;
+            *) check=other ;;
+        esac
+        if [ "$check" = "$FAIL_CHECK" ]; then
+            if [ "$check" != tracked ]; then cat >/dev/null; fi
+            echo "failed $check" >&2
+            exit 128
+        fi"#
+        for check in ["source", "target", "tracked"] {
+            r.env.insert("FAIL_CHECK", check.clone())
+            let args: Vec<str> = ["new", "-b", "retry", "../wt", "--include", "cache"]
+            let out = intercept(r, tmp.path(), body, move args)?
+            assert out.status is .Code { code: 1 }
+            assert out.stderr.contains("--include: failed $check")
+            assert !std.sys.Fs.exists(tmp.join("wt")?)?
+            let _ = r.reject(["show-ref", "--verify", "--quiet", "refs/heads/retry"])?
+            assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+        }
+    }
+}
+
 test "a start point that moves during inclusion stops before registration" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-include-moving-")?
@@ -188,8 +221,9 @@ test "a start point that moves during inclusion stops before registration" {
         std.sys.Fs.make_dir_all("${r.dir}/cache")?
         put("${r.dir}/cache/data", "local")?
         r.env.insert("SOURCE", r.dir.clone())
+        // Move the ref once, during the private checkout's ignore check.
         let body = r#"case " $* " in
-            *" check-ignore "*) "$REAL_GIT" -C "$SOURCE" update-ref "$MOVING" "$OLDER" ;;
+            *" --work-tree="*" check-ignore "*) "$REAL_GIT" -C "$SOURCE" update-ref "$MOVING" "$OLDER" ;;
         esac"#
         for rev in ["origin/main", "HEAD"] {
             r.env.insert("MOVING", if rev == "HEAD" { "HEAD" } else { "refs/remotes/origin/main" })

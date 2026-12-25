@@ -1,18 +1,17 @@
 namespace sap
 
-// Check the directory itself, without a trailing slash. A pattern like
-// "cache/*" can match "cache/" while allowing exceptions inside the tree.
-priv fn require_ignored(cmd: std.sys.Command, dirs: Vec<str>, where: str)
+priv fn first_unignored(cmd: std.sys.Command, input: str, dirs: Vec<str>) -> Option<str>
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let paths = std.text.join(dirs, "\0")
-    let matches = feed(cmd, "$paths\0") catch {
-        Problem { why } if why.is_empty() => fail Problem { why: "${dirs[0]} is not ignored in $where" },
+    let matches = feed(cmd, input) catch {
+        // check-ignore exits nonzero without a diagnostic when nothing matches.
+        Problem { why } if why.is_empty() => return .Some(dirs[0].clone()),
         _ => ?,
     }
-    let ignored = matches.split("\0")
+    let ignored = matches.split_views("\0")
     for path in dirs {
-        if !ignored.contains(path) { fail Problem { why: "$path is not ignored in $where" } }
+        if !ignored.contains(path) { return .Some(path.clone()) }
     }
+    .None
 }
 
 // Compare directory identities so case and normalization aliases on APFS
@@ -30,7 +29,7 @@ priv fn contains_parent(dir: std.sys.Stat, path: str) -> bool
 // Work only inside the private checkout. Never merge with tracked contents
 // or descend through a symlink, including in an ancestor of a nested request.
 priv fn include_roots(repo: Repo, stage: Stage, dirs: Vec<str>, dest: str)
-    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let common = std.sys.Fs.stat(repo.common)?.file_id()
     for path in dirs {
         let parent = ""
@@ -52,15 +51,25 @@ priv fn include_roots(repo: Repo, stage: Stage, dirs: Vec<str>, dest: str)
             }
         }
     }
+    // Check each directory without a trailing slash. "cache/*" can match
+    // "cache/" while allowing exceptions inside the tree.
+    let input = std.text.join(dirs, "\0")
+    input.push("\0")
     let check: Vec<str> = ["check-ignore", "-z", "--stdin"]
     let source = git(["-C", repo.root.clone()])
     source.args.append_cloned(check)
-    require_ignored(source, dirs, "the current worktree")?
-    require_ignored(staged(stage, move check), dirs, "the new worktree")?
+    let target = staged(stage, move check)
     // Ignored directories can still contain files added with `git add -f`.
     let tracked = git(["-C", repo.root.clone(), "ls-files", "-z", "--"])
     for path in dirs { tracked.args.push(":(literal,icase)$path") }
-    if !capture(tracked)?.is_empty() { fail Problem { why: "an included directory contains tracked files" } }
+    let (current, new, files) = all {
+        first_unignored(source, input, dirs)?,
+        first_unignored(target, input, dirs)?,
+        capture(tracked)?,
+    }
+    if current is .Some(path) { fail Problem { why: "$path is not ignored in the current worktree" } }
+    if new is .Some(path) { fail Problem { why: "$path is not ignored in the new worktree" } }
+    if !files.is_empty() { fail Problem { why: "an included directory contains tracked files" } }
 }
 
 priv struct IncludedDir {
