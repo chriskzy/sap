@@ -183,6 +183,22 @@ test "only a configured Sap ref hook can enable prewarming" {
     assert (try check_config("hook.other.event\npost-checkout\0")).is_err()
 }
 
+test "a closed input pipe propagates the write error and leaves later children usable" {
+    provide { std.sys.Host } {
+        // More than a pipe can hold, even if the parent writes first.
+        let input = Vec.filled(1024 * 1024, 0u8)
+        let broken = try {
+            let _ = feed(std.sys.command("/usr/bin/true"), input)?
+            false
+        } catch {
+            std.sys.IoError { kind: .BrokenPipe, .. } => true,
+            _ => ?,
+        }
+        assert broken
+        assert feed(std.sys.command("/bin/cat"), "a\0b\n")? == "a\0b\n"
+    }
+}
+
 test "private Git commands never use the source index" {
     let stage = Stage {
         dir: "/tmp/s", tree: "/tmp/s/tree", index: "/tmp/s/index", admin: "/r/.git",
