@@ -56,13 +56,13 @@ priv fn check_config(text: str) -> Warming fails { Problem } {
     Warming { allowed: symlinks && hook_enabled, command: if active { move command } else { "" } }
 }
 
-priv fn source() -> (Repo, Warming)
+priv fn source(start: Start = .Head) -> (Repo, Warming)
     needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_ATTR_SOURCE"] {
         if std.sys.Env.var_bytes(name).is_some() { fail Problem { why: "$name is set" } }
     }
     let (repo, config) = all {
-        inspect(".")?,
+        inspect(".", start)?,
         capture(git([
             "config", "--null", "--get-regexp",
             "^(core\\.(repositoryformatversion|autocrlf|eol|hookspath|sparsecheckout|worktree|symlinks)|hook\\..+\\.event|hook\\.sap-prewarm\\.(command|enabled)|worktree\\.guessremote)$",
@@ -78,14 +78,14 @@ priv fn source() -> (Repo, Warming)
 
 priv fn preflight(req: Request) -> (Repo, Warming)
     needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let (repo, warming) = source()?
+    let (repo, warming) = source(req.start)?
     if std.sys.Fs.exists(req.path)? { fail Problem { why: "destination exists" } }
     let destination = std.sys.Fs.resolve(req.path)?
     let parent = std.path.parent(destination) ?? "/"
     if std.sys.Fs.stat(parent)?.dev != std.sys.Fs.stat(repo.admin)?.dev {
         fail Problem { why: "destination on another volume" }
     }
-    if req.infer_branch {
+    if req.start is .InferBranch {
         let name = std.path.file_name(destination) ?? ""
         let branch = output(git(["show-ref", "--verify", "--quiet", "refs/heads/$name"]))?
         if exit_code(branch.status) != 1 { fail Problem { why: "existing or ambiguous branch" } }
@@ -138,7 +138,7 @@ priv fn install(repo: Repo, stage: Stage, dest: str)
     let target = inspect(dest)?
     let admin_parent = std.path.parent(target.admin) ?? ""
     if target.root != dest || target.common != repo.common || target.admin == repo.admin
-        || admin_parent != "${repo.common}/worktrees" || target.head != repo.head
+        || admin_parent != "${repo.common}/worktrees" || target.commit != repo.commit
         || !(std.sys.Fs.lstat("$dest/.git")?.kind is .File) {
         fail Problem { why: "registered checkout or HEAD changed during preparation" }
     }
@@ -203,6 +203,14 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
                 counts
             },
             .None => prepare(repo, stage, watcher, mut timings, false)?,
+        }
+        // A fetch can move the requested ref while we prepare its files.
+        // Keep the original argument for Git's branch and upstream handling.
+        if req.start is .Revision(rev) {
+            if inspect(".", req.start)?.commit != repo.commit {
+                fail Problem { why: "$rev moved during preparation" }
+            }
+            mark(mut timings, "revision")
         }
         check_signal(watcher)?
         if !dirs.is_empty() {

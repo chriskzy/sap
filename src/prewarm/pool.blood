@@ -23,8 +23,8 @@ priv fn make_private(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write_atomic("$path/owner", POOL_MARKER)?
 }
 
-priv fn available(slot: str, head: str) -> bool needs { std.sys.Fs, std.os.Libc } {
-    owned_dir(slot) && small_text("$slot/ready").starts_with("$head ")
+priv fn available(slot: str, commit: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    owned_dir(slot) && small_text("$slot/ready").starts_with("$commit ")
 }
 
 // Readers never wait for the writer lock. Claim exclusively, then validate
@@ -32,7 +32,7 @@ priv fn available(slot: str, head: str) -> bool needs { std.sys.Fs, std.os.Libc 
 priv fn claim(repo: Repo, outer: Stage, mut timings: Timer)
     -> Option<(Stage, Counts)> needs { Checkout } fails { Problem, std.sys.IoError } {
     let slot = "${pool_dir(repo)}/slot-0"
-    if !available(slot, repo.head) { return .None }
+    if !available(slot, repo.commit) { return .None }
     let path = "${outer.dir}/claimed"
     if (try publish(slot, path)).is_err() { return .None }
     mark(mut timings, "claim")
@@ -138,7 +138,7 @@ priv fn maintain(root: str, watched: str, watcher: std.sys.SignalWatcher)
     let slot = "$root/slot-0"
     if available(slot, tip) { return }
     if std.sys.Fs.exists(slot)? { fail Problem { why: "unrecognized spare directory: $slot" } }
-    repo.head = tip.clone()
+    repo.commit = tip.clone()
     let (pid, nonce) = std.sys.Fs.temp_seed("building")
     let building = "$root/building-$pid-$nonce"
     make_private(building)?

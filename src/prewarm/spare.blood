@@ -56,7 +56,7 @@ priv fn seal(repo: Repo, stage: Stage, entries: Vec<Entry>, attrs: str, counts: 
     needs { std.sys.Fs, std.os.Libc } fails { Problem, std.sys.IoError } {
     let index = fingerprint(std.sys.Fs.read(stage.index)?)
     let tree = tree_stamp(stage, entries)?
-    let header = "${repo.head} ${counts.shared} ${counts.total} ${counts.bulk}"
+    let header = "${repo.commit} ${counts.shared} ${counts.total} ${counts.bulk}"
     std.sys.Fs.write_atomic("${stage.dir}/ready", "$header $index $tree ${fingerprint(attrs)}")?
 }
 
@@ -64,13 +64,13 @@ priv fn validate_spare(repo: Repo, stage: Stage, mask: u16) -> Counts
     needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { Problem, std.sys.IoError } {
     let info = "${stage.dir}/ready"
     let fields = small_text(info).split(" ")
-    if fields.len() != 7 || fields[0] != repo.head
+    if fields.len() != 7 || fields[0] != repo.commit
         || (std.sys.Fs.lstat(stage.tree)?.mode & 0o777) != mask {
         fail Problem { why: "stale spare or different permissions" }
     }
     let index = std.sys.Fs.read_regular_bounded_nofollow(stage.index, 128 * 1024 * 1024)?
     if fingerprint(index) != fields[4] { fail Problem { why: "changed spare index" } }
-    let entries = inventory(index, repo.head.len() / 2)?
+    let entries = inventory(index, repo.commit.len() / 2)?
     let counts = Counts {
         shared: std.num.parse_u64(fields[1]) ?? 0,
         total: std.num.parse_u64(fields[2]) ?? 0,
@@ -80,10 +80,10 @@ priv fn validate_spare(repo: Repo, stage: Stage, mask: u16) -> Counts
         || counts.bulk > counts.total || tree_stamp(stage, entries)? != fields[5] {
         fail Problem { why: "changed spare contents" }
     }
-    // Global and .git/info attributes can change without moving HEAD.
+    // Global and .git/info attributes can change for the same commit.
     if fingerprint(attributes(stage, entries)?) != fields[6] {
         fail Problem { why: "changed checkout attributes" }
     }
-    let _ = capture(staged(stage, ["diff-index", "--quiet", "--cached", repo.head.clone(), "--"]))?
+    let _ = capture(staged(stage, ["diff-index", "--quiet", "--cached", repo.commit.clone(), "--"]))?
     counts
 }

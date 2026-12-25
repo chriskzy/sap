@@ -5,7 +5,8 @@ priv enum Intercept { Foreground, Refill }
 
 // Only the child Sap gets the wrapper. Always exec the real Git after the
 // selected fault, unless that invocation has already run to completion.
-priv fn intercept(r: Run, base: str, body: str, dest: str = "../wt", until: Intercept = .Foreground) -> std.sys.Output
+priv fn intercept(r: Run, base: str, body: str, move args: Vec<str> = ["new", "-d", "../wt"],
+                  until: Intercept = .Foreground) -> std.sys.Output
     needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock }
     fails { std.sys.IoError, std.os.Errno, Fault } {
     let wrapper = "$base/git"
@@ -18,7 +19,7 @@ priv fn intercept(r: Run, base: str, body: str, dest: str = "../wt", until: Inte
     child.env.insert("REAL_GIT", git.clone())
     child.env.insert("PATH", "$base:$path")
     let binary = std.sys.Fs.resolve("../git-sap")?
-    let out = std.sys.Process.run_status(child.command(binary, ["new", "-d", dest.clone()]))?
+    let out = std.sys.Process.run_status(child.command(binary, move args))?
     if until is .Refill { wait_for_workers(out.stderr)? }
     out
 }

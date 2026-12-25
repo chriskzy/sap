@@ -46,10 +46,10 @@ priv fn output(cmd: std.sys.Command) -> std.sys.BytesOutput
     result
 }
 
-priv fn capture(cmd: std.sys.Command) -> str
+priv fn capture(cmd: std.sys.Command, reject_warnings: bool = false) -> str
     needs { std.sys.Process } fails { std.sys.IoError, Problem } {
     let result = output(cmd)?
-    if exit_code(result.status) != 0 {
+    if exit_code(result.status) != 0 || (reject_warnings && !result.stderr.is_empty()) {
         let why = std.sys.decode_utf8_lossy(result.stderr).trim()
         fail Problem { why: if why.is_empty() { "Git plumbing failed" } else { why } }
     }
@@ -79,16 +79,27 @@ priv struct Repo {
     admin: str,
     common: str,
     hook: str,
-    head: str,
+    commit: str,
 }
 
-priv fn inspect(dir: str) -> Repo
+priv fn inspect(dir: str, start: Start = .Head) -> Repo
     needs { std.sys.Process } fails { std.sys.IoError, Problem } {
-    let info = capture(git([
-        "-C", dir.clone(), "rev-parse", "--path-format=absolute", "--show-toplevel",
+    let cmd = git(["-C", dir.clone()])
+    let spec = match start {
+        .InferBranch | .Head => "HEAD^{commit}",
+        .Revision(rev) => {
+            // rev-parse can warn and pick a tag where worktree add would
+            // pick a branch. In that case leave the whole checkout to Git.
+            cmd.args.append_move(["-c", "core.warnAmbiguousRefs=true"])
+            "$rev^{commit}"
+        },
+    }
+    cmd.args.append_move([
+        "rev-parse", "--path-format=absolute", "--show-toplevel",
         "--absolute-git-dir", "--git-common-dir", "--git-path", "hooks/post-checkout",
-        "--verify", "HEAD^{commit}",
-    ]))?
+        "--verify", "--end-of-options", move spec,
+    ])
+    let info = capture(cmd, start is .Revision(_))?
     let fields = info.split("\n")
     if fields.len() != 6 || !fields[5].is_empty() || !fields[0].starts_with("/")
         || !fields[1].starts_with("/") || !fields[2].starts_with("/")
@@ -97,7 +108,7 @@ priv fn inspect(dir: str) -> Repo
     }
     Repo {
         root: fields[0].clone(), admin: fields[1].clone(), common: fields[2].clone(),
-        hook: fields[3].clone(), head: fields[4].clone(),
+        hook: fields[3].clone(), commit: fields[4].clone(),
     }
 }
 

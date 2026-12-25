@@ -65,7 +65,7 @@ Twig’s [benchmark worker](https://github.com/leostera/git-twig/blob/4dc8826dd2
 | [Pulumi docs by ID](../twig-results/pulumi-sha.json) | 5.19 s / 1.20 GiB | 4.89 s / 2.05 MiB | 5.56 s / 1.20 GiB |
 | [playground `HEAD~1`](../twig-results/previous.json) | 1.36 s / 360.64 MiB | 1.48 s / 556 KiB | 1.44 s / 360.64 MiB |
 
-**Sap handed both requests to Git**, even though the Pulumi ID pointed to the same commit as `HEAD`. Twig [checks up to five worktrees](https://github.com/leostera/git-twig/blob/4dc8826dd209516cb5a1cbc37642151dbebc84d5/crates/git-twig/src/donor.rs#L83-L123) for matching files. It shared 14,802 files on Pulumi and 4,678 on the older `playground` checkout. Use `HEAD` or omit the start point to keep Sap’s copy-on-write behavior.
+**The benchmarked Sap build handed both requests to Git**, even though the Pulumi ID pointed to the same commit as `HEAD`. Twig [checks up to five worktrees](https://github.com/leostera/git-twig/blob/4dc8826dd209516cb5a1cbc37642151dbebc84d5/crates/git-twig/src/donor.rs#L83-L123) for matching files. It shared 14,802 files on Pulumi and 4,678 on the older `playground` checkout. Current Sap builds [share matching files from the invoking worktree](development.md#when-sap-uses-git) for both forms.
 
 ## Creation and first status
 

@@ -1,13 +1,19 @@
 namespace sap
 
-test "recognize only supported HEAD checkouts" {
-    assert request(["-b", "feature/auth", "../wt", "HEAD"]).is_some()
-    assert request(["--detach", "../wt"]).is_some()
-    assert request(["../wt", "HEAD"]).is_some()
-    assert request(["../wt"]) is .Some(Request { infer_branch: true, .. })
+test "recognize checkout forms and preserve explicit revisions" {
+    assert request(["-b", "feature/auth", "../wt", "origin/main"]) is .Some(Request {
+        path: "../wt", start: .Revision("origin/main"),
+    })
+    assert request(["--detach", "../wt"]) is .Some(Request { start: .Head, .. })
+    assert request(["-b", "topic", "../wt"]) is .Some(Request { start: .Head, .. })
+    assert request(["../wt", "HEAD"]) is .Some(Request { start: .Head, .. })
+    assert request(["../wt"]) is .Some(Request { start: .InferBranch, .. })
+    assert request(["../wt", "HEAD~1"]) is .Some(Request { start: .Revision("HEAD~1"), .. })
+    for rev in ["", "-", "@", ":/subject", "--no-checkout"] {
+        assert request(["../wt", rev.clone()]).is_none()
+    }
     assert request(["--no-checkout", "../wt"]).is_none()
     assert request(["-b", "bad"]).is_none()
-    assert request(["../wt", "HEAD~1"]).is_none()
     assert request(["-B", "danger", "../wt"]).is_none()
     assert request(["--", "-odd"]).is_none()
     assert sibling("/tmp/my repo", "feature/auth") == "/tmp/my repo-feature-auth"
@@ -45,7 +51,7 @@ test "include detects file edits and directory additions after copying" {
         let tmp = std.r#test.TempDir.with_prefix("sap-recheck-")?
         defer tmp.close()?
         let root = std.sys.Fs.resolve(tmp.path())?
-        let repo = Repo { root: root.clone(), admin: "", common: "", head: "", hook: "" }
+        let repo = Repo { root: root.clone(), admin: "", common: "", commit: "", hook: "" }
         let stage = stage_at(repo, "$root/stage")
         let device = std.sys.Fs.stat(root)?.dev
         std.sys.Fs.make_dir_all("$root/cache")?

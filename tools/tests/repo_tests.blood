@@ -61,10 +61,10 @@ pub fn Run.native(r: Run, move args: Vec<str>) -> str
     log
 }
 
-priv fn compare(r: Run, target: str)
+priv fn compare(r: Run, target: str, revision: str = "HEAD")
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.r#test.Asserts } fails { std.sys.IoError, Fault } {
     let base = "${r.dir}/../baseline"
-    let _ = r.git(["worktree", "add", "--detach", base.clone(), "HEAD"])?
+    let _ = r.git(["worktree", "add", "--detach", base.clone(), revision.clone()])?
     assert contents(target)? == contents(base)?
     let queries: Vec<Vec<str>> = [["status", "--porcelain", "-z"], ["ls-files", "-s", "-z"], ["rev-parse", "HEAD"]]
     for args in queries {

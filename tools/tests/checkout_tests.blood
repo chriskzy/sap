@@ -145,25 +145,26 @@ test "a raw CRLF match still needs a Git refresh after enabling LF" {
     }
 }
 
-test "other commits, hooks, filters and sparse checkout delegate to Git" {
+test "hooks, filters and sparse checkout still delegate to Git with a revision" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-delegate-")?
         defer tmp.close()?
         let r = seed(tmp.path())?
         put("${r.dir}/later", "later")?
         r.commit()?
-        assert r.trace(["sap", "new", "--detach", "../old", "HEAD~1"])?.contains("git worktree add")
-        assert !std.sys.Fs.exists(tmp.join("old/later")?)?
         let hook = "${r.dir}/.git/hooks/post-checkout"
         script(hook, r#"printf "%s" "$3" >> hook-ran"#)?
-        let _ = r.git(["sap", "new", "-d", "../hooked"])?
+        assert r.trace(["sap", "new", "-d", "../hooked", "HEAD~1"])?.contains("git worktree add")
+        assert !std.sys.Fs.exists(tmp.join("hooked/later")?)?
         assert text(tmp.join("hooked/hook-ran")?)? == "1"
         std.sys.Fs.remove(hook)?
         put("${r.dir}/.gitattributes", "file filter=passthrough\n")?
         r.commit()?
-        assert r.trace(["sap", "new", "-d", "../filtered"])?.contains("checkout filter")
+        std.sys.Fs.remove("${r.dir}/.gitattributes")?
+        r.commit()?
+        assert r.trace(["sap", "new", "-d", "../filtered", "HEAD~1"])?.contains("checkout filter")
         let _ = r.git(["sparse-checkout", "set", "dir"])?
-        assert r.trace(["sap", "new", "-d", "../sparse"])?.contains("git worktree add")
+        assert r.trace(["sap", "new", "-d", "../sparse", "main"])?.contains("git worktree add")
     }
 }
 

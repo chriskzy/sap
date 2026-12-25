@@ -34,7 +34,7 @@ priv fn active_ref(root: str, settings: Warming) -> str needs { std.sys.Fs, std.
 priv fn matching_branch(repo: Repo, settings: Warming) -> str
     needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
     let ref = active_ref(pool_dir(repo), settings)
-    if ref.is_empty() || (branch_tip(ref) ?? "") != repo.head { return "" }
+    if ref.is_empty() || (branch_tip(ref) ?? "") != repo.commit { return "" }
     ref
 }
 

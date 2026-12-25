@@ -253,7 +253,7 @@ test "the next foreground checkout repairs an interrupted refill" {
         let body = r#"case "${GIT_INDEX_FILE-}" in
     */sap-pool-v1/building-*/index) kill -KILL "$PPID"; exit 1 ;;
 esac"#
-        let out = intercept(r, tmp.path(), body, "../first", .Refill)?
+        let out = intercept(r, tmp.path(), body, ["new", "-d", "../first"], .Refill)?
         assert out.status is .Code { code: 0 }
         assert matching(pool, "building-")?.len() == 1
         assert matching(pool, "slot-")?.is_empty()

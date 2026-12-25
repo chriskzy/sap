@@ -19,7 +19,7 @@ The first build needs network access to fetch Blood’s `verify` package. Rebuil
 
 Suppose you’ve edited `README.md` and left a large `assets` folder untouched. A new worktree needs the committed README and an independent copy of the assets. Git supplies the README. APFS lets both copies of the assets use the same disk blocks until someone writes to them.
 
-1. **Read the commit.** Git builds a [private index](../src/checkout/index.blood) from `HEAD`. Sap reads the paths, modes and blob IDs from this index and asks Git for the checkout attributes. It leaves the source index alone.
+1. **Read the commit.** Git resolves the start point (default `HEAD`) and builds a [private index](../src/checkout/index.blood) from that commit. Sap reads the paths, modes and blob IDs from this index and asks Git for the checkout attributes. It leaves the source index alone.
 2. **Prepare the directories.** Sap [creates directories in parallel](../src/checkout/plan.blood), one level at a time. A flat directory with at least four eligible files can use one [`fclonefileat`](../src/checkout/darwin.blood) call. Sap checks names and types against the plan before and after the clone. It clones other files individually from open descriptors and never follows symlinks to find a source file.
 3. **Verify the bytes.** [Blood workers](../src/checkout/checkout.blood) take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../src/checkout/blob.blood) with Apple’s CommonCrypto. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
 4. **Update the index.** Workers borrow the index read-only. Once they finish, Sap records timestamps and file identity for verified plain files. For paths subject to LF normalization, workers also look for carriage returns while hashing. If they find one, Sap leaves the stat fields empty so Git can check the conversion. Otherwise Git can skip a second read. Git still refreshes and rewrites the index and checks it against the commit.
@@ -29,7 +29,9 @@ Suppose you’ve edited `README.md` and left a large `assets` folder untouched. 
 
 `git sap new -b feature/auth` picks a folder beside the checkout root, even if you run it from a subdirectory. Slashes become hyphens, so `feature/auth` and `feature-auth` pick the same folder. If it already exists, Sap stops before creating the branch. To choose another folder, use `git sap new -b feature/auth ../auth`.
 
-For sharing, choose a **new folder on the same APFS volume** and omit the start point or use `HEAD`. Sap lets Git handle an existing empty directory, an existing branch as a start point or a commit ID, even the ID of `HEAD`. Sparse checkouts, submodules, custom filters, post-checkout hooks and some Git settings also trigger `git worktree add`.
+For sharing, choose a **new folder on the same APFS volume**. For example, `git sap new -b feature/ui ../ui origin/main` starts at your local `origin/main` without fetching. Sap looks for matching files in the worktree you ran it from. It passes `origin/main` through to Git so your usual branch tracking settings apply.
+
+Sap rechecks explicit revisions other than `HEAD` just before registration. If a name is ambiguous or the revision has moved, Sap hands the original request to `git worktree add`. Git also handles existing empty destinations, sparse checkouts, submodules, custom filters, post-checkout hooks and some Git settings.
 
 To see how many files Sap cloned or why it used Git, run `SAP_TRACE=1 git sap new --detach ../scratch`.
 
@@ -48,7 +50,7 @@ Sap [clones the selected files](../src/checkout/include.blood) into private stag
 
 Finish installs and builds before starting Sap. It rechecks source metadata after copying, but a directory can change between checks. With prewarming, only tracked files come from the spare. Sap always reads included directories from the invoking worktree at creation time. They stay ignored: Git can delete them when removing the worktree, even if you changed them.
 
-`--include` requires the `HEAD` fast path. If preparation fails, Sap reports the problem and stops before asking Git to create a branch. Omit the flag to allow the usual Git fallback. The [same recovery steps](#if-creation-stops) apply once registration begins.
+With `--include`, omit the start point or use `HEAD` literally, even if a branch name resolves to the same commit. If preparation fails, Sap reports the problem and stops before asking Git to create a branch. Omit the flag to allow the usual Git fallback. The [same recovery steps](#if-creation-stops) apply once registration begins.
 
 ## Prewarming
 
@@ -78,9 +80,9 @@ After an update or a successful matching checkout, a [short-lived worker](../src
 
 ### Storage and safety
 
-The private spare lives in `sap-pool-v1` under Git’s common directory, shared by linked worktrees. It has its own files and index and stays out of `git worktree list`. APFS shares unchanged file data; directory metadata, the index and files written by Git still cost space. A valid spare has no time limit. `new` can use it only when the requested `HEAD`, selected branch tip and spare all agree.
+The private spare lives in `sap-pool-v1` under Git’s common directory, shared by linked worktrees. It has its own files and index and stays out of `git worktree list`. APFS shares unchanged file data; directory metadata, the index and files written by Git still cost space. A valid spare has no time limit. `new` can use it only when the requested commit, selected branch tip and spare all agree.
 
-`new` claims a matching spare by exclusive rename into its private stage. Sap [checks the index and checkout attributes](../src/prewarm/spare.blood) against fingerprints saved at preparation, checks the current umask and asks Git to compare the index with `HEAD`. It checks every file and ancestor for changes using APFS identity, type, permissions, size, nanosecond modification and change times, and link counts. This catches extra entries even in ignored directories. The checks rely on private storage in a trusted local repository; they don’t rehash each file’s contents. A missing or rejected spare takes the ordinary preparation path. Registration and installation use the same safeguards either way.
+`new` claims a matching spare by exclusive rename into its private stage. Sap [checks the index and checkout attributes](../src/prewarm/spare.blood) against fingerprints saved at preparation, checks the current umask and asks Git to compare the index with the requested commit. It checks every file and ancestor for changes using APFS identity, type, permissions, size, nanosecond modification and change times, and link counts. This catches extra entries even in ignored directories. The checks rely on private storage in a trusted local repository; they don’t rehash each file’s contents. A missing or rejected spare takes the ordinary preparation path. Registration and installation use the same safeguards either way.
 
 ### Turning it off
 

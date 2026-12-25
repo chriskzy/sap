@@ -89,7 +89,7 @@ priv fn batch(repo: Repo, stage: Stage, entries: Vec<Entry>, index: [u8], ids: V
     fails { Problem, std.os.Errno } {
     let clock = timer(profile)
     let cloning: u64 = 0
-    let width = repo.head.len() / 2
+    let width = repo.commit.len() / 2
     let buffer = std.bytes.Bytes.new()
     let kept: Vec<Clone> = []
     loop {
@@ -136,10 +136,10 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     fails { Problem, std.sys.IoError, Cancelled } {
     std.sys.Fs.create_dir(stage.tree)?
     let mask = std.sys.Fs.stat(stage.tree)?.mode & 0o777
-    let _ = capture(staged(stage, ["read-tree", repo.head.clone()]))?
+    let _ = capture(staged(stage, ["read-tree", repo.commit.clone()]))?
     mark(mut timings, "read-tree")
     let index = std.bytes.Bytes.from_vec(std.sys.Fs.read(stage.index)?)
-    let width = repo.head.len() / 2
+    let width = repo.commit.len() / 2
     let entries = inventory(index, width)?
     mark(mut timings, "inventory")
     let attrs = attributes(stage, entries)?
@@ -197,7 +197,7 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     mark(mut timings, "write")
     let _ = capture(staged(stage, ["update-index", "--really-refresh", "--force-write-index"]))?
     mark(mut timings, "refresh")
-    let _ = capture(staged(stage, ["diff-index", "--quiet", "--cached", repo.head.clone(), "--"]))?
+    let _ = capture(staged(stage, ["diff-index", "--quiet", "--cached", repo.commit.clone(), "--"]))?
     mark(mut timings, "diff-index")
     let bulk: u64 = 0
     for job in ids {

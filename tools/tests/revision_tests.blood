@@ -1,0 +1,118 @@
+namespace tools
+
+test "branching from a remote tip shares matching files and preserves upstream tracking" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-remote-tip-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["remote", "add", "origin", "."])?
+        let _ = r.git(["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        let _ = r.native(["-b", "same-tip", "../same", "origin/main"])?
+        assert r.at(tmp.join("same")?).git(["rev-parse", "--abbrev-ref", "@{upstream}"])? == "origin/main\n"
+        put("${r.dir}/file", "different\n")?
+        put("${r.dir}/later", "only here")?
+        std.sys.Fs.remove("${r.dir}/dir/tool")?
+        r.commit()?
+        put("${r.dir}/file", "staged\n")?
+        let _ = r.git(["add", "file"])?
+        put("${r.dir}/file", "local\n")?
+        let index = std.sys.Fs.read("${r.dir}/.git/index")?
+        let wt = tmp.join("topic")?
+        let _ = r.native(["-b", "feature/ui", "../topic", "origin/main"])?
+        compare(r, wt, "origin/main")?
+        assert r.at(wt).git(["branch", "--show-current"])? == "feature/ui\n"
+        assert r.at(wt).git(["rev-parse", "--abbrev-ref", "@{upstream}"])? == "origin/main\n"
+        let copy = allocation("$wt/keep")?
+        assert copy.clone_id != 0 && copy.clone_id == allocation("${r.dir}/keep")?.clone_id
+        assert copy.bytes == 0
+        assert text("${r.dir}/file")? == "local\n"
+        assert std.sys.Fs.read("${r.dir}/.git/index")? == index
+    }
+}
+
+test "local branches, annotated tags, commit IDs and ancestors use the selected tree" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-revs-")?
+        defer tmp.close()?
+        let r = seed(tmp.path(), "sha256")?
+        let old = r.rev()?
+        let _ = r.git(["branch", "topic"])?
+        let _ = r.git(["tag", "-am", "release", "v1"])?
+        put("${r.dir}/later", "new")?
+        r.commit()?
+        let _ = r.native(["../attached", "topic"])?
+        assert r.at(tmp.join("attached")?).git(["branch", "--show-current"])? == "topic\n"
+        compare(r, tmp.join("attached")?, old)?
+        for revision in ["HEAD~1", "v1", old.clone()] {
+            let _ = r.native(["--detach", "../detached", revision.clone()])?
+            let wt = r.at(tmp.join("detached")?)
+            assert wt.rev()? == old
+            assert wt.git(["branch", "--show-current"])?.is_empty()
+            assert !std.sys.Fs.exists("${wt.dir}/later")?
+            assert wt.git(["status", "--porcelain"])?.is_empty()
+            let _ = r.git(["worktree", "remove", "../detached"])?
+        }
+        let _ = r.native(["-d", "../by-id", r.rev()?])?
+    }
+}
+
+test "Git decides ambiguous branch and tag names even with ambiguity warnings disabled" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-ambiguous-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["tag", "both"])?
+        put("${r.dir}/later", "branch")?
+        r.commit()?
+        let _ = r.git(["branch", "both"])?
+        let _ = r.git(["config", "core.warnAmbiguousRefs", "false"])?
+        let log = r.trace(["sap", "new", "../wt", "both"])?
+        assert log.contains("git worktree add")
+        assert r.at(tmp.join("wt")?).rev()? == r.rev("refs/heads/both")?
+        assert text(tmp.join("wt/later")?)? == "branch"
+        let _ = r.reject(["sap", "new", "-d", "../missing", "unknown-revision"])?
+        assert !std.sys.Fs.exists(tmp.join("missing")?)?
+        assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+    }
+}
+
+test "a ref that moves during staging goes back to Git before registration" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-moving-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        put("${r.dir}/later", "updated")?
+        r.commit()?
+        let body = r#"case " $* " in
+            *" read-tree "*) "$REAL_GIT" -C "$SOURCE" update-ref refs/remotes/origin/main main ;;
+        esac"#
+        r.env.insert("SOURCE", r.dir.clone())
+        let out = intercept(r, tmp.path(), body, ["new", "-d", "../wt", "origin/main"])?
+        assert out.status is .Code { code: 0 }
+        assert out.stderr.contains("origin/main moved during preparation")
+        compare(r, tmp.join("wt")?)?
+        assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+    }
+}
+
+test "explicit revisions claim only a spare matching the requested commit" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-rev-spare-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["switch", "-qc", "other"])?
+        put("${r.dir}/file", "other\n")?
+        r.commit()?
+        let pool = warm(r)?
+        let miss = r.native(["-d", "../current", "other"])?
+        assert !miss.contains("prewarmed checkout")
+        assert text(tmp.join("current/file")?)? == "other\n"
+        let before = std.sys.Fs.stat("$pool/slot-0/tree/keep")?.inode
+        let hit = r.native(["-b", "feature", "../wt", "main"])?
+        wait_for_workers(hit)?
+        assert hit.contains("prewarmed checkout")
+        assert std.sys.Fs.stat(tmp.join("wt/keep")?)?.inode == before
+        compare(r, tmp.join("wt")?, "main")?
+    }
+}
