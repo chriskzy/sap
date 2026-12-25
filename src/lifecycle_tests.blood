@@ -76,6 +76,6 @@ impl verify.Model<State, Step> for Lifecycle {
 test "exclusive install survives a racing writer; ordinary rename does not" {
     let safe = verify.spec<Lifecycle, State, Step>(Lifecycle { exclusive: true })
     let unsafe_rename = verify.spec<Lifecycle, State, Step>(Lifecycle { exclusive: false })
-    assert safe.try_explore(.{ name: "sap" }).verdict is .Proved { .. }
-    assert unsafe_rename.try_explore(.{ name: "control" }).verdict is .Violated { .. }
+    assert safe.try_explore(.{ name: "sap" }).verdict is .Proved
+    assert unsafe_rename.try_explore(.{ name: "control" }).verdict is .Violated
 }
