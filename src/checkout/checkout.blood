@@ -121,7 +121,8 @@ priv struct Counts { shared: u64, total: u64, bulk: u64 }
 
 priv fn attributes(stage: Stage, entries: Vec<Entry>) -> str
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let paths = std.bytes.Bytes.new()
+    let size = entries.fold(0u64) { total, entry => total + entry.path.len() + 1 }
+    let paths = std.bytes.Bytes.with_capacity(size)
     for entry in entries {
         paths.push_str(entry.path)
         paths.push_byte(0)
