@@ -86,12 +86,12 @@ priv fn preflight(req: Request) -> (Repo, Warming)
     let (repo, warming) = source(req.start)?
     if std.sys.Fs.exists(req.path)? { fail Problem { why: "destination exists" } }
     let destination = std.sys.Fs.resolve(req.path)?
-    let parent = std.path.parent(destination) ?? "/"
+    let parent = std.path.parent_view(destination) ?? "/"
     if std.sys.Fs.stat(parent)?.dev != std.sys.Fs.stat(repo.admin)?.dev {
         fail Problem { why: "destination on another volume" }
     }
     if req.start is .InferBranch {
-        let name = std.path.file_name(destination) ?? ""
+        let name = std.path.file_name_view(destination) ?? ""
         let branch = output(git(["show-ref", "--verify", "--quiet", "refs/heads/$name"]))?
         if exit_code(branch.status) != 1 { fail Problem { why: "existing or ambiguous branch" } }
     }
@@ -141,7 +141,7 @@ priv fn release_lock(path: str, fd: std.os.Fd) needs { std.sys.Fs, std.sys.Stdio
 priv fn install(repo: Repo, stage: Stage, dest: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.FsSys } fails { std.sys.IoError, Problem } {
     let target = inspect(dest)?
-    let admin_parent = std.path.parent(target.admin) ?? ""
+    let admin_parent = std.path.parent_view(target.admin) ?? ""
     if target.root != dest || target.common != repo.common || target.admin == repo.admin
         || admin_parent != "${repo.common}/worktrees" || target.commit != repo.commit
         || !(std.sys.Fs.lstat("$dest/.git")?.kind is .File) {
@@ -223,7 +223,7 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
         // Pass the original argument to Git for branch and upstream handling.
         if !dirs.is_empty() || req.start is .Revision(_) {
             if inspect(".", req.start)?.commit != repo.commit {
-                let rev = if req.start is .Revision(name) { name.clone() } else { "HEAD" }
+                let rev: view str = if req.start is .Revision(name) { name } else { "HEAD" }
                 fail Problem { why: "$rev moved during preparation" }
             }
             mark(mut timings, "revision")

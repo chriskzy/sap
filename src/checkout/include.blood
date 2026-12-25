@@ -18,10 +18,10 @@ priv fn first_unignored(cmd: std.sys.Command, input: str, dirs: Vec<str>) -> Opt
 // cannot put the destination or a separate Git directory inside the donor.
 priv fn contains_parent(dir: std.sys.Stat, path: str) -> bool
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    let parent = std.path.parent(path) ?? ""
+    let parent = std.path.parent_view(path) ?? ""
     while !parent.is_empty() {
         if std.sys.Fs.stat(parent)?.file_id() == dir.file_id() { return true }
-        parent = std.path.parent(parent) ?? ""
+        parent = std.path.parent_view(parent) ?? ""
     }
     false
 }
@@ -32,21 +32,23 @@ priv fn include_roots(repo: Repo, stage: Stage, dirs: Vec<str>, dest: str)
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let common = std.sys.Fs.stat(repo.common)?.file_id()
     for path in dirs {
+        let leaf = "/$path"
         let parent = ""
-        for part in path.split("/") {
-            parent.push("/$part")
+        for part in path.split_views("/") {
+            parent.push("/")
+            parent.push(part)
             let from = "${repo.root}$parent"
             let to = "${stage.tree}$parent"
             let st = std.sys.Fs.lstat(from)?
             if !(st.kind is .Dir) || st.file_id() == common || std.sys.Fs.exists("$from/.git")? {
                 fail Problem { why: "expected a real directory outside nested repositories: $from" }
             }
-            if parent == "/$path" && (contains_parent(st, dest)? || contains_parent(st, stage.dir)?) {
+            if parent == leaf && (contains_parent(st, dest)? || contains_parent(st, stage.dir)?) {
                 fail Problem { why: "$path contains the destination or Git directory" }
             }
             if !std.sys.Fs.exists(to)? {
                 std.sys.Fs.create_dir_mode(to, (st.mode & 0o777).to_u32())?
-            } else if parent == "/$path" || !(std.sys.Fs.lstat(to)?.kind is .Dir) {
+            } else if parent == leaf || !(std.sys.Fs.lstat(to)?.kind is .Dir) {
                 fail Problem { why: "$path conflicts with the checkout" }
             }
         }
@@ -83,7 +85,7 @@ priv struct IncludedDir {
 priv fn stays_inside(target: str, depth: u64) -> bool {
     if target.is_empty() || target.starts_with("/") { return false }
     let level = depth
-    for part in target.split("/") {
+    for part in target.split_views("/") {
         match part {
             "" | "." => {},
             ".." => {
