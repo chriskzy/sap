@@ -157,31 +157,30 @@ priv fn run() -> u8 needs { Checkout }
         std.sys.Stdio.write_out(HELP)?
         return 0
     }
-    let (args, dirs) = if words[0] == "new" || words[0] == "add" {
-        split_includes(words)?
-    } else { (words.slice(1, words.len()), Vec.new<str>()) }
     match words[0] {
-        "__notify" if args.len() == 1 => {
-            replenish(args[0])
-            return 0
+        "new" | "add" => add(words)?,
+        "list" | "remove" => worktree(words[0], words.slice(1, words.len()), false)?,
+        "__notify" if words.len() == 2 => {
+            replenish(words[1])
+            0
         },
-        "__refill" if args.len() == 1 => return refill(args[0])?,
-        "warm" | "cool" => {
-            if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") {
-                std.sys.Stdio.write_out(HELP)?
-                return 0
-            }
-            if words[0] == "warm" && args.len() == 1 { return warm(args[0])? }
-            if words[0] == "cool" && args.is_empty() { return cool()? }
-            fail Problem { why: "usage: git sap warm <branch> | git sap cool" }
+        "__refill" if words.len() == 2 => refill(words[1])?,
+        "warm" | "cool" if words.len() == 2 && (words[1] == "-h" || words[1] == "--help") => {
+            std.sys.Stdio.write_out(HELP)?
+            0
         },
-        "list" | "remove" => return worktree(words[0], args, false)?,
-        "new" | "add" => {},
+        "warm" if words.len() == 2 => warm(words[1])?,
+        "cool" if words.len() == 1 => cool()?,
+        "warm" | "cool" => fail Problem { why: "usage: git sap warm <branch> | git sap cool" },
         _ => {
             std.sys.Stdio.eprintln("sap: unknown command '${words[0]}'. Try git sap -h.")
-            return 2
+            2
         },
     }
+}
+
+priv fn add(words: Vec<str>) -> u8 needs { Checkout } fails { std.sys.IoError, Problem } {
+    let (args, dirs) = split_includes(words)?
     if args.is_empty() {
         std.sys.Stdio.eprintln(HELP)
         return 129

@@ -1,6 +1,6 @@
 namespace tools
 
-test "creation help explains Sap outside a repository" {
+test "command help and usage errors work outside a repository" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("sap-help-")?
         defer tmp.close()?
@@ -8,17 +8,24 @@ test "creation help explains Sap outside a repository" {
         let help = r.git(["sap", "-h"])?
         assert help.contains("../<repo>-feature-auth")
         assert help.contains("APFS")
-        for action in ["new", "add"] {
+        for action in ["new", "add", "warm", "cool"] {
             for flag in ["-h", "--help"] {
                 let out = execute(r.command("git", ["sap", action.clone(), flag.clone()]))?
                 assert out.stdout == help
                 assert out.stderr.is_empty()
             }
+        }
+        for action in ["new", "add"] {
             let missing = execute(r.command("git", ["sap", action.clone()]), true)?
             assert missing.status is .Code { code: 129 }
             assert missing.stdout.is_empty()
             assert missing.stderr.contains(help)
         }
+        assert r.reject(["sap", "warm"])?.contains("usage:")
+        assert r.reject(["sap", "cool", "main"])?.contains("usage:")
+        let unknown = execute(r.command("git", ["sap", "unknown", "--include"]), true)?
+        assert unknown.status is .Code { code: 2 }
+        assert unknown.stderr.contains("unknown command")
     }
 }
 
