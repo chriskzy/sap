@@ -38,10 +38,11 @@ priv fn tree_stamp(stage: Stage, entries: Vec<Entry>) -> str
     let dirs: Set<str> = Set.new()
     for entry in entries {
         let path: view str = entry.path
-        for i in 0..path.len() {
-            if path.byte(i) != '/' { continue }
-            let dir = path[0..i].clone()
-            if dirs.insert(dir.clone()) {
+        let bytes: [u8] = path
+        for i in 0..bytes.len() {
+            if bytes[i] != '/' { continue }
+            let dir = path[0..i]
+            if dirs.insert_str_view(dir) {
                 children += stamp("${stage.tree}/$dir", .Dir, mut data)? - 2
             }
         }

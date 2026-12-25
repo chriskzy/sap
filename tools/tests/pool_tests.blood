@@ -57,6 +57,10 @@ test "a damaged spare cannot transfer edits, extras, ignored files or attributes
         let tmp = std.r#test.TempDir.with_prefix("sap-damage-")?
         defer tmp.close()?
         let r = seed(tmp.path())?
+        let nested = "dir/long shared directory name/λ"
+        std.sys.Fs.make_dir_all("${r.dir}/$nested")?
+        for name in ["one", "two"] { put("${r.dir}/$nested/$name", name)? }
+        r.commit()?
         let pool = warm(r)?
         let slot = "$pool/slot-0"
         let tree = "$slot/tree"
@@ -76,7 +80,7 @@ test "a damaged spare cannot transfer edits, extras, ignored files or attributes
                     std.sys.Fs.remove_tree("$tree/dir")?
                     std.sys.Fs.symlink("${r.dir}/dir", "$tree/dir")?
                 },
-                "empty" => std.sys.Fs.make_dir_all("$tree/dir/new")?,
+                "empty" => std.sys.Fs.make_dir_all("$tree/$nested/new")?,
                 "index" => put("$slot/index", "bad")?,
                 "mode" => chmod("$tree/keep", if std.sys.Fs.stat("$tree/keep")?.mode & 4 != 0 { 0o600 } else { 0o644 })?,
                 _ => tag(r, "$tree/keep")?,
@@ -87,6 +91,7 @@ test "a damaged spare cannot transfer edits, extras, ignored files or attributes
             let wt = tmp.join(change)?
             assert contents(wt)? == contents(r.dir)?
             assert !std.sys.Fs.exists("$wt/dir/new")?
+            assert !std.sys.Fs.exists("$wt/$nested/new")?
             assert std.sys.Fs.stat("$wt/dir")?.kind is .Dir
             assert untagged(r, "$wt/keep")?
         }
