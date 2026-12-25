@@ -101,18 +101,18 @@ Set `BLOOD_THREADS=1`, `4` or `8` before `git sap new` or `python3 bench.py` to 
 
 ## Test
 
-After [building locally](#build-locally), run these on APFS with Python 3.11 or later and Git with named hook support:
+After [building locally](#build-locally), run these on APFS with Git 2.54 or later:
 
 ```sh
 blood check
 blood lint sap
 blood test
-python3 -m unittest -v test_sap
+(cd tools && BLOOD_NO_VERDICT_CACHE=1 blood test)
 ```
 
 - [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall.
 - The [finite model](../src/lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
-- [Integration tests](../test_sap.py) exercise the release executable against real Git repositories, including both object formats, dirty checkouts, conversions, interrupts, competing claims and damaged spares.
+- [Integration tests](../tools/tests) exercise `./git-sap` in disposable repositories. Rebuild the executable first. Disable cached test results because the binary and Git can change independently of the tests.
 
 ### Try different command sequences with Tear
 

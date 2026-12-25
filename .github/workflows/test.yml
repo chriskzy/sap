@@ -31,4 +31,3 @@ jobs:
           blood check
           blood lint tools
           BLOOD_NO_VERDICT_CACHE=1 blood test
-      - run: python3 -m unittest -v test_sap
