@@ -18,9 +18,9 @@ priv fn conversions(text: str) -> Policy fails { Problem } {
         let value = fields[3 * i + 2]
         match fields[3 * i + 1] {
             "filter" => fail Problem { why: "checkout filter" },
-            "text" if value != "unset" => { let _ = policy.text.insert(path.to_owned()) },
-            "eol" if value == "lf" => { let _ = policy.text.insert(path.to_owned()) },
-            "eol" | "crlf" | "ident" | "working-tree-encoding" => { let _ = policy.checkout.insert(path.to_owned()) },
+            "text" if value != "unset" => { let _ = policy.text.insert_str_view(path) },
+            "eol" if value == "lf" => { let _ = policy.text.insert_str_view(path) },
+            "eol" | "crlf" | "ident" | "working-tree-encoding" => { let _ = policy.checkout.insert_str_view(path) },
             _ => {},
         }
     }

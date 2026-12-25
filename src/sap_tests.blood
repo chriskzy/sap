@@ -143,9 +143,12 @@ test "only unconverted text can share after a raw comparison" {
 test "attribute paths outlive the NUL-delimited Git response" {
     let path = "nested/long name with a newline\nand λ"
     let attrs = ""
-    for i in 0..16 { attrs.push("$path/$i\0text\0auto\0$path/$i\0ident\0set\0") }
+    for i in 0..16 {
+        attrs.push("$path/$i\0text\0auto\0$path/$i\0eol\0lf\0$path/$i\0ident\0set\0")
+    }
     let policy = conversions(attrs)?
     attrs.clear()
+    assert policy.text.len() == 16 && policy.checkout.len() == 16
     for i in 0..16 {
         assert policy.text.contains("$path/$i")
         assert policy.checkout.contains("$path/$i")
