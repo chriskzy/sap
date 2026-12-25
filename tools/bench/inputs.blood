@@ -1,0 +1,146 @@
+namespace tools
+
+// The benchmark executable and the input named "git-twig" use different pins.
+priv const TWIG: str = "4dc8826dd209516cb5a1cbc37642151dbebc84d5"
+priv const WORKERS_TREE: str = "d4e01b1be340f6770de5b6b6e4bbcc090312b1aa"
+priv const PLAYGROUND: str = "e47f1df26c87800f7d8d7a5e70251b991ca9fc9d"
+priv const TWIG_USAGE: str = "blood run --release -- twig --cache DIR --out DIR [--rounds N] [--only NAME ...] [--linux-root DIR] [--published-cli] [--diagnose]"
+
+priv struct Input {
+    name: str
+    repo: str
+    rev: str
+    files: u64
+    project: str = ""
+}
+
+priv fn input(name: str) -> Input fails { Fault } {
+    let pin = Input { name: name.clone(), repo: name.clone(), rev: "", files: 0 }
+    match name {
+        "workers-starter" => Input { repo: "twig", rev: WORKERS_TREE.clone(), files: 6, ..pin },
+        "git-twig" => Input {
+            project: "leostera/git-twig", rev: "96c43950e4c0d8524de4ad53157c136eb222d39c", files: 45, ..pin
+        },
+        "axo" => Input {
+            project: "leostera/axo", rev: "67af816be26633039e8507d93d577b2073d6f5fd", files: 2083, ..pin
+        },
+        "openclaw" | "openclaw-raw" => Input {
+            repo: "openclaw", project: "openclaw/openclaw", rev: "410c0dda40702e25263b49b8b7d0786a5e49e366",
+            files: 65500, ..pin
+        },
+        "pulumi" => Input {
+            project: "pulumi/docs", rev: "430261138aa08539cd598b9269bfe8f82fd49b78", files: 14811, ..pin
+        },
+        "linux" => Input {
+            project: "torvalds/linux", rev: "23c62304dde29abe92013d85910d03a77dada35d", files: 97371, ..pin
+        },
+        "playground" | "previous" => Input {
+            repo: "playground", rev: PLAYGROUND.clone(), files: if name == "previous" { 4758 } else { 4779 }, ..pin
+        },
+        _ => fail Fault { why: "unknown workload: $name" },
+    }
+}
+
+priv struct Comparison {
+    cache: str = ""
+    out: str = ""
+    linux: str = ""
+    names: Vec<str> = []
+    count: u64 = 3
+    direct: bool = false
+    diagnose: bool = false
+}
+
+priv fn comparison(args: Vec<str>) -> Comparison needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    let options = Comparison {}
+    let i = 0u64
+    while i < args.len() {
+        let flag = args[i].clone()
+        i += 1
+        match flag {
+            "--published-cli" => options.direct = true,
+            "--diagnose" => options.diagnose = true,
+            "--only" => {
+                let start = i
+                while i < args.len() && !args[i].starts_with("-") {
+                    if options.names.contains(args[i]) { fail Fault { why: "duplicate workload: ${args[i]}" } }
+                    options.names.push(args[i].clone())
+                    i += 1
+                }
+                if i == start { fail Fault { why: TWIG_USAGE.clone() } }
+            },
+            _ => {
+                if i == args.len() || args[i].is_empty() { fail Fault { why: TWIG_USAGE.clone() } }
+                match flag {
+                    "--cache" => options.cache = std.sys.Fs.resolve(args[i])?,
+                    "--out" => options.out = std.sys.Fs.resolve(args[i])?,
+                    "--linux-root" => options.linux = std.sys.Fs.resolve(args[i])?,
+                    "--rounds" => options.count = rounds(args[i])?,
+                    _ => fail Fault { why: TWIG_USAGE.clone() },
+                }
+                i += 1
+            },
+        }
+    }
+    if options.cache.is_empty() || options.out.is_empty() { fail Fault { why: TWIG_USAGE.clone() } }
+    if options.names.is_empty() {
+        options.names = ["workers-starter", "git-twig", "axo", "openclaw", "pulumi"]
+        if !options.linux.is_empty() { options.names.push("linux") }
+    }
+    if options.names.contains("linux") && options.linux.is_empty() {
+        fail Fault { why: "Linux requires --linux-root on case-sensitive APFS" }
+    }
+    if options.diagnose { options.count = 1 }
+    options
+}
+
+priv fn prepare(cache: Run, pin: Input)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let dir = "${cache.dir}/${pin.repo}"
+    if !std.sys.Fs.exists(dir)? {
+        if pin.project.is_empty() { fail Fault { why: "missing input: $dir" } }
+        let _ = cache.git(["clone", "--quiet", "--no-checkout", "--no-tags", "--depth=1",
+            "--revision=${pin.rev}", "https://github.com/${pin.project}.git", pin.repo.clone()])?
+    }
+    let repo = cache.at(dir)
+    let actual = match pin.repo {
+        "twig" => repo.rev("HEAD:bench/fixtures/workers-starter")?,
+        "playground" => repo.rev(PLAYGROUND)?,
+        _ => repo.rev()?,
+    }
+    if actual != pin.rev { fail Fault { why: "$dir: expected ${pin.rev}, found $actual" } }
+}
+
+// Reference only the cached object database. Every ref, index, config file
+// and worktree registration belongs to this run's temporary repository.
+priv fn checkout(cache: Run, pin: Input, dest: str, revision: str) -> Run
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let repo = cache.at("${cache.dir}/${pin.repo}")
+    let db = repo.git(["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
+    if db.contains("\n") { fail Fault { why: "newline in alternates path" } }
+    let _ = cache.git(["init", "-q", "--template=", dest.clone()])?
+    std.sys.write_text("$dest/.git/objects/info/alternates", "$db/objects\n")?
+    if std.sys.Fs.exists("$db/shallow")? {
+        std.sys.Fs.write("$dest/.git/shallow", std.sys.Fs.read("$db/shallow")?)?
+    }
+    let src = cache.at(dest)
+    let commit = revision.clone()
+    if revision == WORKERS_TREE {
+        let dated = src.clone()
+        dated.env.insert("GIT_AUTHOR_DATE", "2026-11-15T18:15:31Z")
+        dated.env.insert("GIT_COMMITTER_DATE", "2026-11-15T18:15:31Z")
+        commit = dated.git(["commit-tree", revision.clone(), "-m", "Workers starter"])?.trim()
+    }
+    let _ = src.git(["checkout", "-q", "--detach", commit.clone()])?
+    src
+}
+
+priv fn raw_attributes(src: Run)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${src.dir}/.git/info")?
+    std.sys.write_text("${src.dir}/.git/info/attributes", "* -text !eol\n")?
+    let attrs = src.git(["check-attr", "-z", "text", "eol", "--", "README.md"])?
+    if attrs != "README.md\0text\0unset\0README.md\0eol\0unspecified\0" {
+        fail Fault { why: "OpenClaw attribute override did not take effect" }
+    }
+}
