@@ -26,14 +26,15 @@ priv fn config_pair(pair: str) -> (view str, Option<view str>) from { pair } {
     (fields[0], value)
 }
 
-// Git runs reference-transaction hooks during registration. Other hook
-// events and unknown checkout settings require Git's ordinary checkout.
+// Git runs reference-transaction hooks during registration and Sap runs
+// post-checkout after installation. Other events require ordinary checkout.
 priv fn compatible_setting(key: str, value: str) -> bool {
     match key {
         "core.eol" => value == "lf" || value == "native",
         "core.autocrlf" | "core.sparsecheckout" | "worktree.guessremote" =>
             std.text.eq_ignore_ascii_case(value, "false"),
-        _ => key.starts_with("hook.") && key.ends_with(".event") && value == "reference-transaction",
+        _ => key.starts_with("hook.") && key.ends_with(".event")
+            && (value == "reference-transaction" || value == "post-checkout"),
     }
 }
 
@@ -70,11 +71,11 @@ priv fn source(start: Start = .Head) -> (Repo, Warming)
         inspect(".", start)?,
         capture(git([
             "config", "--null", "--get-regexp",
-            "^(core\\.(repositoryformatversion|autocrlf|eol|hookspath|sparsecheckout|worktree|symlinks)|hook\\..+\\.event|hook\\.sap-prewarm\\.(command|enabled)|worktree\\.guessremote)$",
+            "^(core\\.(repositoryformatversion|autocrlf|eol|sparsecheckout|worktree|symlinks)|hook\\..+\\.event|hook\\.sap-prewarm\\.(command|enabled)|worktree\\.guessremote)$",
         ]))?,
     }
-    if std.sys.Fs.exists(repo.hook)? || std.sys.Fs.exists("${repo.admin}/config.worktree")? {
-        fail Problem { why: "post-checkout hook or per-worktree config" }
+    if std.sys.Fs.exists("${repo.admin}/config.worktree")? {
+        fail Problem { why: "per-worktree config" }
     }
     let warming = check_config(config)?
     if enabled("SAP_NO_POOL") || enabled("SAP_NO_BULK") || enabled("SAP_NO_CLONE") { warming = .Disabled }
@@ -188,7 +189,7 @@ priv fn registered(repo: Repo, stage: Stage, dest: str, args: Vec<str>, counts: 
     discard(stage)
     mark(mut timings, "install")
     trace("APFS: ${counts.shared} cloned, ${counts.total - counts.shared} written by Git (attempted ${counts.bulk} in flat directories)")
-    0
+    post_checkout(dest, repo.commit)?
 }
 
 priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.SignalWatcher)

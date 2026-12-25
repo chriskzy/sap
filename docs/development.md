@@ -31,7 +31,9 @@ Suppose you’ve edited `README.md` and left a large `assets` folder untouched. 
 
 For sharing, choose a **new folder on the same APFS volume**. For example, `git sap new -b feature/ui ../ui origin/main` starts at your local `origin/main` without fetching. Sap looks for matching files in the worktree you ran it from. It passes `origin/main` through to Git so your usual branch tracking settings apply.
 
-Sap rechecks explicit revisions other than `HEAD` just before registration. If a name is ambiguous or the revision has moved, Sap hands the original request to `git worktree add`. Git also handles existing empty destinations, sparse checkouts, submodules, custom filters, post-checkout hooks and some Git settings. With [`--include`](#including-ignored-directories), Sap stops instead of falling back to Git.
+Sap rechecks explicit revisions other than `HEAD` just before registration. If a name is ambiguous or the revision has moved, Sap hands the original request to `git worktree add`. Git also handles existing empty destinations, sparse checkouts, submodules, custom filters and some Git settings. With [`--include`](#including-ignored-directories), Sap stops instead of falling back to Git.
+
+After installing the files and releasing the index lock, Sap asks Git to run `post-checkout` in the new worktree. The hook receives the null object ID, the checked-out commit and `1`. If the hook fails, the worktree stays registered and Sap returns the failure. Inspect the checkout before retrying.
 
 To see how many files Sap cloned or why it used Git, run `SAP_TRACE=1 git sap new --detach ../scratch`.
 

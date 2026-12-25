@@ -125,3 +125,33 @@ test "HEAD movement prevents installation of the wrong commit" {
         assert std.sys.Fs.exists("${stages[0]}/tree/later")?
     }
 }
+
+test "a failing post-checkout hook sees the installed revision and runs once" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-hook-install-")?
+        defer tmp.close()?
+        let r = seed(tmp.path(), "sha256")?
+        let base = r.rev()?
+        put("${r.dir}/later", "only on HEAD")?
+        r.commit()?
+        let hooks = tmp.join("custom hooks")?
+        std.sys.Fs.make_dir_all(hooks)?
+        let _ = r.git(["config", "core.hooksPath", hooks.clone()])?
+        script("$hooks/post-checkout", r#"set -eu
+test -f keep
+test ! -e later
+test ! -e "$(git rev-parse --git-path index.lock)"
+test -z "$(git status --porcelain)"
+test "$(git rev-parse HEAD)" = "$2"
+printf '%s\n' "$@" >> hook-ran
+exit 39"#)?
+        let wt = tmp.join("wt")?
+        let out = std.sys.Process.run_status(r.command("git", ["sap", "new", "-b", "trial", "../wt", "HEAD~1"]))?
+        assert out.status is .Code { code: 39 }
+        assert out.stderr.contains("sap: APFS:") && !out.stderr.contains("sap: git worktree add (")
+        let zero = std.text.repeat("0", 64)
+        assert text("$wt/hook-ran")? == "$zero\n$base\n1\n"
+        assert r.at(wt).rev()? == base
+        assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+    }
+}

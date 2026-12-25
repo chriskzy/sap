@@ -128,8 +128,10 @@ test "spares follow the branch, checkout attributes and hooks regardless of age"
         assert hit.contains("prewarmed checkout")
         compare(r, tmp.join("hit")?)?
         script("${r.dir}/.git/hooks/post-checkout", "touch hook-ran")?
-        assert !r.trace(["sap", "new", "-d", "../fallback"])?.contains("pool worker")
-        assert std.sys.Fs.exists(tmp.join("fallback/hook-ran")?)?
+        let hooked = r.native(["-d", "../hooked"])?
+        wait_for_workers(hooked)?
+        assert hooked.contains("prewarmed checkout")
+        assert std.sys.Fs.exists(tmp.join("hooked/hook-ran")?)?
         assert std.sys.Fs.exists("$slot/ready")?
     }
 }

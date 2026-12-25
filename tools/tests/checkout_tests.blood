@@ -145,19 +145,13 @@ test "a raw CRLF match still needs a Git refresh after enabling LF" {
     }
 }
 
-test "hooks, filters and sparse checkout still delegate to Git with a revision" {
+test "filters and sparse checkout still delegate to Git with a revision" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-delegate-")?
         defer tmp.close()?
         let r = seed(tmp.path())?
         put("${r.dir}/later", "later")?
         r.commit()?
-        let hook = "${r.dir}/.git/hooks/post-checkout"
-        script(hook, r#"printf "%s" "$3" >> hook-ran"#)?
-        assert r.trace(["sap", "new", "-d", "../hooked", "HEAD~1"])?.contains("git worktree add")
-        assert !std.sys.Fs.exists(tmp.join("hooked/later")?)?
-        assert text(tmp.join("hooked/hook-ran")?)? == "1"
-        std.sys.Fs.remove(hook)?
         put("${r.dir}/.gitattributes", "file filter=passthrough\n")?
         r.commit()?
         std.sys.Fs.remove("${r.dir}/.gitattributes")?
