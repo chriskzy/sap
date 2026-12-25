@@ -1,0 +1,109 @@
+namespace tools
+
+@derive(Copy)
+priv struct Cpu { user: u64, system: u64 }
+
+// Darwin arm64 struct rusage: two timevals followed by fourteen longs.
+// Only child CPU belongs to the command. Verification runs outside the timer.
+priv fn child_cpu() -> Cpu needs { Darwin } fails { Fault } {
+    let usage: [u64; 18] = [0; 18]
+    let _ = Darwin.getrusage(-1, mut usage) catch {
+        std.os.Errno { code } => fail Fault { why: "getrusage failed: errno $code" },
+    }
+    Cpu {
+        user: usage[0] * 1_000_000 + (usage[1] & 0xffffffff),
+        system: usage[2] * 1_000_000 + (usage[3] & 0xffffffff),
+    }
+}
+
+@derive(Copy)
+priv struct Origin { inode: u64, clone_id: u64 }
+
+priv struct Source {
+    files: Map<str, Fingerprint>
+    origins: Map<str, Origin>
+    logical: u64
+}
+
+priv fn snapshot(root: str) -> Source needs { std.sys.Fs, Darwin } fails { std.sys.IoError, Fault } {
+    let files = contents(root)?
+    let origins = Map.new<str, Origin>()
+    let logical = 0u64
+    for name in files.keys_view() {
+        let path = "$root/$name"
+        let st = std.sys.Fs.stat(path)?
+        if st.kind is .File {
+            logical += st.len
+            origins.insert(name.clone(), .{ inode: st.inode, clone_id: allocation(path)?.clone_id })
+        }
+    }
+    Source { files, origins, logical }
+}
+
+priv fn admin_bytes(dir: str) -> u64 needs { std.sys.Fs, Darwin } fails { std.sys.IoError, Fault } {
+    let bytes = 0u64
+    for entry in std.sys.Fs.list(dir)? {
+        let path = "$dir/${entry.name}"
+        match entry.kind {
+            .Dir => { bytes += admin_bytes(path)? },
+            .File => { bytes += allocation(path)?.bytes },
+            .Symlink => {},
+            .Other => fail Fault { why: "unexpected entry: $path" },
+        }
+    }
+    bytes
+}
+
+@derive(Copy)
+priv struct Space { private_bytes: u64 = 0, clones: u64 = 0 }
+
+priv fn verify_tree(wt: Run, target: str, expected: Map<str, Fingerprint>, source: Source) -> Space
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, Darwin } fails { std.sys.IoError, Fault } {
+    if wt.rev()? != target { fail Fault { why: "wrong HEAD: ${wt.dir}" } }
+    let actual = contents(wt.dir)?
+    if actual.len() != expected.len() { fail Fault { why: "file count mismatch: ${wt.dir}" } }
+    let admin = wt.git(["rev-parse", "--absolute-git-dir"])?.trim()
+    let space = Space { private_bytes: admin_bytes(admin)? + allocation("${wt.dir}/.git")?.bytes }
+    for name in actual.keys_view() {
+        let .Some(want) = expected.get_view(name) else { fail Fault { why: "extra file: $name" } }
+        let .Some(got) = actual.get_view(name) else { fail Fault { why: "missing file: $name" } }
+        if got != want { fail Fault { why: "wrong contents or mode: $name" } }
+        if got is .Link { continue }
+        let path = "${wt.dir}/$name"
+        let size = allocation(path)?
+        space.private_bytes += size.bytes
+        if source.origins.get_view(name) is .Some(origin) {
+            if std.sys.Fs.stat(path)?.inode == origin.inode { fail Fault { why: "hard link: $path" } }
+            if size.clone_id != 0 && size.clone_id == origin.clone_id { space.clones += 1 }
+        }
+    }
+    space
+}
+
+priv fn machine(mut w: std.json.Writer, r: Run)
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
+    w.field("git", r.git(["--version"])?.trim())
+    w.field("macos", execute(r.command("/usr/bin/sw_vers", ["-productVersion"]))?.stdout.trim())
+    w.field("cpu", execute(r.command("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"]))?.stdout.trim())
+}
+
+priv fn median(move values: Vec<f64>) -> str {
+    values.sort_by() { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let n = values.len()
+    std.text.fmt_f64_fixed((values[(n - 1) / 2] + values[n / 2]) / 2.0, 1)
+}
+
+priv fn rounds(raw: str) -> u64 fails { Fault } {
+    let n = std.num.parse_u64(raw) ?? 0
+    if n == 0 { fail Fault { why: "--rounds requires a positive integer" } }
+    n
+}
+
+priv fn save_report(path: str, move w: std.json.Writer) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    let pretty = std.json.format_pretty(w.finish()) catch {
+        std.json.Bad { .. } => fail Fault { why: "invalid report" },
+    }
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, "$pretty\n")?
+}

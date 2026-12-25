@@ -3,6 +3,7 @@ namespace tools
 priv extern service Darwin {
     fn getattrlist(path: std.ffi.CStr, @ptr attrs: [u32], mut data: [u8], options: u32)
         -> i32 fails { std.os.Errno } = "getattrlist";
+    fn getrusage(who: i32, @ptr mut usage: [u64]) -> i32 fails { std.os.Errno } = "getrusage";
 }
 
 @derive(Copy)

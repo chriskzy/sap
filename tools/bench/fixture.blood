@@ -1,0 +1,70 @@
+namespace tools
+
+// Match the original fixtures byte for byte: MT19937, one-word seed 731,
+// little-endian words, restarted for each workload. Fixture sizes are multiples
+// of four. Keep this generator local to the benchmark.
+priv struct Fixture { words: Vec<u32>, next: u64 }
+
+@overflow(wrap)
+priv fn fixture() -> Fixture {
+    let words = Vec.filled(624, 0u32)
+    words[0] = 19650218
+    for i in 1..624 {
+        let x = words[i - 1]
+        words[i] = 1812433253 * (x ^ (x >> 30)) + i.to_u32()
+    }
+    let i = 1u64
+    for phase in 0..2 {
+        let n = 624u64 - phase
+        for _ in 0..n {
+            let x = words[i - 1]
+            let mix = x ^ (x >> 30)
+            if phase == 0 {
+                words[i] = (words[i] ^ (mix * 1664525)) + 731
+            } else {
+                words[i] = (words[i] ^ (mix * 1566083941)) - i.to_u32()
+            }
+            i += 1
+            if i == 624 {
+                words[0] = words[623]
+                i = 1
+            }
+        }
+    }
+    words[0] = 0x80000000
+    Fixture { words, next: 624 }
+}
+
+priv fn sample_bytes(mut state: Fixture, size: u64) -> Vec<u8> {
+    let data = std.bytes.Bytes.with_capacity(size)
+    while data.len() < size {
+        if state.next == 624 {
+            for i in 0..624 {
+                let pair = (state.words[i] & 0x80000000) | (state.words[(i + 1) % 624] & 0x7fffffff)
+                let odd: u32 = if pair & 1 == 0 { 0 } else { 0x9908b0df }
+                state.words[i] = state.words[(i + 397) % 624] ^ (pair >> 1) ^ odd
+            }
+            state.next = 0
+        }
+        let x = state.words[state.next]
+        state.next += 1
+        x = x ^ (x >> 11)
+        x = x ^ ((x << 7) & 0x9d2c5680)
+        x = x ^ ((x << 15) & 0xefc60000)
+        data.push_u32_le(x ^ (x >> 18))
+    }
+    std.bytes.Bytes.into_vec(move data)
+}
+
+priv fn populate(r: Run, count: u64, size: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Fault } {
+    let _ = r.git(["init", "-q"])?
+    let state = fixture()
+    for i in 0..count {
+        let dir = "${r.dir}/d${i / 32}"
+        if i % 32 == 0 { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write("$dir/sample-$i.bin", sample_bytes(mut state, size))?
+    }
+    let _ = r.git(["add", "."])?
+    let _ = r.git(["commit", "-qm", "Fixture"])?
+}

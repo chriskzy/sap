@@ -1,0 +1,190 @@
+namespace tools
+
+priv const LOCAL_USAGE: str = "blood run --release -- [--rounds N] [--repo DIR] [--baseline PATH/git-sap] [--json FILE]"
+
+priv struct Local {
+    count: u64 = 5
+    repo: str = ""
+    baseline: str = ""
+    json: str = ""
+}
+
+priv fn local_options(args: Vec<str>) -> Local needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    let options = Local {}
+    let i = 0u64
+    while i < args.len() {
+        if i + 1 == args.len() || args[i+1].is_empty() { fail Fault { why: LOCAL_USAGE.clone() } }
+        let value = args[i+1].clone()
+        match args[i] {
+            "--rounds" => options.count = rounds(value)?,
+            "--repo" => options.repo = std.sys.Fs.resolve(value)?,
+            "--baseline" => {
+                let path = std.sys.Fs.resolve(value)?
+                let st = std.sys.Fs.stat(path)?
+                if !path.ends_with("/git-sap") || !(st.kind is .File) || st.mode & 0o111 == 0 {
+                    fail Fault { why: "--baseline requires an executable named git-sap" }
+                }
+                options.baseline = path.clone()
+            },
+            "--json" => {
+                if std.sys.Fs.exists(value)? { fail Fault { why: "refusing to overwrite $value" } }
+                options.json = value.clone()
+            },
+            _ => fail Fault { why: LOCAL_USAGE.clone() },
+        }
+        i += 2
+    }
+    options
+}
+
+@derive(std.Json)
+priv struct Sample {
+    tool: str
+    create_ms: f64
+    ready_ms: f64
+    create_user_ms: f64
+    create_system_ms: f64
+    private_bytes: u64
+    clones: u64
+}
+
+priv fn measure(r: Run, tool: str, dest: str, head: str, source: Source) -> Sample
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let args: Vec<str> = if tool == "git" { ["worktree", "add"] } else { ["sap", "new"] }
+    args.append_move(["--detach", dest.clone(), "HEAD"])
+    let wt = r.at(dest)
+    let before = child_cpu()?
+    let start = std.sys.Clock.now()
+    let log = r.trace(move args)?
+    let created = std.sys.Clock.now()
+    let cpu = child_cpu()?
+    let status = wt.git(["status", "--porcelain=v1", "-z"])?
+    let ready = std.sys.Clock.now()
+    if !status.is_empty() { fail Fault { why: "$tool: dirty checkout" } }
+    let space = verify_tree(wt, head, source.files, source)?
+    if tool != "git" && (!log.contains("sap: APFS:") || space.clones == 0) {
+        fail Fault { why: "$tool: expected APFS clones: $log" }
+    }
+    let _ = r.git(["worktree", "remove", dest.clone()])?
+    Sample {
+        tool: tool.clone(), create_ms: (created - start).to_f64() / 1e6,
+        ready_ms: (ready - start).to_f64() / 1e6,
+        create_user_ms: (cpu.user - before.user).to_f64() / 1000.0,
+        create_system_ms: (cpu.system - before.system).to_f64() / 1000.0,
+        private_bytes: space.private_bytes, clones: space.clones,
+    }
+}
+
+// Each block of six covers every permutation when a second Sap is supplied.
+priv fn order(baseline: bool, i: u64) -> Vec<str> {
+    if !baseline {
+        return if i % 2 == 0 { ["git", "sap"] } else { ["sap", "git"] }
+    }
+    match i % 6 {
+        0 => ["git", "before", "sap"],
+        1 => ["git", "sap", "before"],
+        2 => ["before", "git", "sap"],
+        3 => ["before", "sap", "git"],
+        4 => ["sap", "git", "before"],
+        _ => ["sap", "before", "git"],
+    }
+}
+
+priv fn local_case(mut w: std.json.Writer, options: Local, r: Run, name: str, count: u64, size: u64)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let tmp = std.r#test.TempDir.with_prefix("sap-bench-")?
+    defer tmp.close()?
+    let base = std.sys.Fs.resolve(tmp.path())?
+    let src = r.at("$base/source")
+    let dest = "$base/checkout"
+    if name == "local" {
+        // Borrow objects, never register a worktree in the caller's repository.
+        let _ = r.git(["clone", "--shared", "--quiet", "--", options.repo.clone(), src.dir.clone()])?
+    } else {
+        std.sys.Fs.make_dir_all(src.dir)?
+        populate(src, count, size)?
+    }
+    let head = src.rev()?
+    let source = snapshot(src.dir)?
+    let warmup: Vec<Sample> = []
+    let samples: Vec<Sample> = []
+    let baseline = !options.baseline.is_empty()
+    let before = src.clone()
+    if baseline {
+        let path = src.env.get("PATH") ?? ""
+        let dir = std.path.parent(options.baseline) ?? ""
+        before.env.insert("PATH", "$dir:$path")
+    }
+    for i in 0..(options.count + 1) {
+        let tools = order(baseline, if i == 0 { 5 } else { i - 1 })
+        for tool in tools {
+            let sample = if tool == "before" { measure(before, tool, dest, head, source)? }
+                         else { measure(src, tool, dest, head, source)? }
+            if i == 0 { warmup.push(move sample) } else { samples.push(move sample) }
+        }
+    }
+    if contents(src.dir)? != source.files { fail Fault { why: "source changed: $name" } }
+    for tool in order(baseline, 0) {
+        let rows = [s.clone() for s in samples if s.tool == tool]
+        let create = median([s.create_ms for s in rows])
+        let ready = median([s.ready_ms for s in rows])
+        let user = median([s.create_user_ms for s in rows])
+        let system = median([s.create_system_ms for s in rows])
+        let kib = median([s.private_bytes.to_f64() / 1024.0 for s in rows])
+        let clones = median([s.clones.to_f64() for s in rows])
+        std.sys.Stdio.write_out("$name\t$tool\t$create\t$ready\t$user\t$system\t$kib\t$clones\n")?
+    }
+    w.key(name)
+    w.begin_object()
+    w.field("files", source.files.len())
+    if name == "local" { w.field("commit", head) } else { w.field("file_bytes", size) }
+    w.field("warmup", warmup)
+    w.field("samples", samples)
+    w.end_object()
+}
+
+priv fn local_run(args: Vec<str>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, Darwin }
+    fails { std.sys.IoError, Fault } {
+    let options = local_options(args)?
+    let r = environment(".", true)?
+    let threads = std.sys.Env.var("BLOOD_THREADS") ?? "auto"
+    if threads != "auto" { r.env.insert("BLOOD_THREADS", threads.clone()) }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    machine(mut w, r)?
+    w.field("blood", execute(r.command("blood", ["--version"]))?.stdout.trim())
+    w.field("rounds", options.count)
+    w.field("blood_threads", threads)
+    w.key("binaries")
+    w.begin_object()
+    w.field("sap", digest("../git-sap")?)
+    if !options.baseline.is_empty() { w.field("before", digest(options.baseline)?) }
+    w.end_object()
+    std.sys.Stdio.write_out("case\ttool\tcreate ms\tready ms\tuser ms\tsystem ms\tprivate KiB\tclones\n")?
+    w.key("cases")
+    w.begin_object()
+    local_case(mut w, options, r, "tiny", 32, 1024)?
+    local_case(mut w, options, r, "source", 2048, 4096)?
+    local_case(mut w, options, r, "assets", 64, 2 * 1024 * 1024)?
+    if !options.repo.is_empty() { local_case(mut w, options, r, "local", 0, 0)? }
+    w.end_object()
+    w.end_object()
+    if !options.json.is_empty() { save_report(options.json, move w)? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Darwin } {
+        try {
+            let args = std.os.args()
+            if args.contains("--help") { std.sys.Stdio.write_out("$LOCAL_USAGE\n")? }
+            else { local_run(args)? }
+            0
+        } catch {
+            Fault { why } => { std.sys.Stdio.eprintln("bench: $why"); 1 },
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${kind.message()}"); 1 },
+        }
+    }
+}

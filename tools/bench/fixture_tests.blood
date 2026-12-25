@@ -1,0 +1,12 @@
+namespace tools
+
+test "synthetic input matches the original seed 731 fixture" {
+    let state = fixture()
+    let data = sample_bytes(mut state, 1024)
+    assert std.enc.hex_str(std.crypto.sha256(data)) == "2fa19a63d09ad3c40db74b1aa556224eb2ab2c873ef07bc92f8cbaa85421e19c"
+}
+
+test "medians include both middle observations on even rounds" {
+    assert median([5.0, 1.0, 3.0]) == "3.0"
+    assert median([5.0, 1.0, 2.0, 3.0]) == "2.5"
+}
