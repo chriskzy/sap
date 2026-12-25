@@ -166,10 +166,7 @@ priv fn prepare(repo: Repo, stage: Stage, watcher: std.sys.SignalWatcher, mut ti
     let shared = Vec.filled(entries.len(), false)
     let count: u64 = 0
     for result in move results {
-        let files = match move result {
-            .Ok(verified) => verified,
-            .Err(e) => fail e,
-        }
+        let files = result?
         for file in files {
             shared[file.id] = true
             count += 1

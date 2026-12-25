@@ -184,10 +184,7 @@ priv fn include_dirs(repo: Repo, stage: Stage, dirs: Vec<str>, dest: str, watche
         }
         level.clear()
         for result in move results {
-            let dir = match move result {
-                .Ok(value) => value,
-                .Err(err) => fail err,
-            }
+            let dir = result?
             for child in dir.children {
                 let (name, st) = child
                 if st.kind is .Dir { level.push("${dir.path}/$name") }
@@ -205,8 +202,6 @@ priv fn include_dirs(repo: Repo, stage: Stage, dirs: Vec<str>, dest: str, watche
             Problem { why } => .Err(Problem { why }),
         }
     }
-    for result in move checks {
-        if move result is .Err(err) { fail err }
-    }
+    for result in move checks { result? }
     trace("included $count files in ${copied.len()} directories")
 }

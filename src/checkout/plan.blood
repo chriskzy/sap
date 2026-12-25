@@ -21,9 +21,7 @@ priv fn ancestors(root: str, groups: Map<str, Vec<u64>>) -> Set<str>
         let results = std.tasks.par_map_dynamic(level.view_of(), 1) { path =>
             try std.sys.Fs.create_dir(path)
         }
-        for result in move results {
-            if move result is .Err(err) { fail err }
-        }
+        for result in move results { result? }
     }
     parents
 }
