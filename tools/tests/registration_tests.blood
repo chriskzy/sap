@@ -37,6 +37,42 @@ priv fn after_registration(r: Run, base: str, body: str) -> str
 
 priv const OCCUPY_INDEX: str = "echo busy > .git/worktrees/wt/index.lock"
 
+test "a failed worktree add is never retried and only an unregistered stage is discarded" {
+    provide { std.sys.Host, std.os.Libc } {
+        let body = r#"if [ "$1" = worktree ] && [ "$2" = add ]; then
+    echo "$3" >> "$ATTEMPTS"
+    if [ "$WHEN" = after ]; then "$REAL_GIT" "$@"; fi
+    exit 42
+fi"#
+        for when in ["before", "after"] {
+            let tmp = std.r#test.TempDir.with_prefix("sap-register-")?
+            defer tmp.close()?
+            let r = seed(tmp.path())?
+            let attempts = tmp.join("attempts")?
+            let wt = tmp.join("wt")?
+            let index = std.sys.Fs.read("${r.dir}/.git/index")?
+            r.env.insert("ATTEMPTS", attempts.clone())
+            r.env.insert("WHEN", when.clone())
+            let out = intercept(r, tmp.path(), body, ["new", "-b", "trial", "../wt"])?
+            assert text(attempts)? == "--no-checkout\n"
+            assert std.sys.Fs.read("${r.dir}/.git/index")? == index
+            let stages = matching("${r.dir}/.git", "sap-stage-")?
+            if when == "before" {
+                assert out.status is .Code { code: 42 }
+                assert stages.is_empty() && !std.sys.Fs.exists(wt)?
+                assert r.git(["branch", "--list", "trial"])?.is_empty()
+            } else {
+                assert out.status is .Code { code: 1 }
+                assert out.stderr.contains("Inspect") && stages.len() == 1
+                assert std.sys.Fs.exists("$wt/.git")? && !std.sys.Fs.exists("$wt/keep")?
+                assert r.at(wt).git(["branch", "--show-current"])?.trim() == "trial"
+                assert digest("${stages[0]}/tree/keep")? == digest("${r.dir}/keep")?
+                assert std.sys.Fs.exists("${stages[0]}/index")?
+            }
+        }
+    }
+}
+
 test "interrupt before registration removes the private stage" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-interrupt-")?
