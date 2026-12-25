@@ -202,22 +202,26 @@ priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.Si
                 stage = move claimed
                 counts
             },
-            .None => prepare(repo, stage, watcher, mut timings, false)?,
+            .None => {
+                let purpose: Preparation = if dirs.is_empty() { .Normal } else { .WithIncludes }
+                prepare(repo, stage, watcher, mut timings, purpose)?
+            },
         }
-        // A fetch can move the requested ref while we prepare its files.
-        // Keep the original argument for Git's branch and upstream handling.
-        if req.start is .Revision(rev) {
+        if !dirs.is_empty() {
+            check_signal(watcher)?
+            include_dirs(repo, stage, dirs, dest, watcher)?
+            mark(mut timings, "include")
+        }
+        // A fetch or commit can move the start point during a long copy.
+        // Pass the original argument to Git for branch and upstream handling.
+        if !dirs.is_empty() || req.start is .Revision(_) {
             if inspect(".", req.start)?.commit != repo.commit {
+                let rev = if req.start is .Revision(name) { name.clone() } else { "HEAD" }
                 fail Problem { why: "$rev moved during preparation" }
             }
             mark(mut timings, "revision")
         }
         check_signal(watcher)?
-        if !dirs.is_empty() {
-            include_dirs(repo, stage, dirs, dest, watcher)?
-            mark(mut timings, "include")
-            check_signal(watcher)?
-        }
         ready
     } catch {
         e => {

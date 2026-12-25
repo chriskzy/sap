@@ -145,7 +145,7 @@ priv fn maintain(root: str, watched: str, watcher: std.sys.SignalWatcher)
     let stage = stage_at(repo, building)
     errdefer discard(stage)
     let timings = timer(false)
-    let _ = prepare(repo, stage, watcher, mut timings, true)?
+    let _ = prepare(repo, stage, watcher, mut timings, .Spare)?
     check_signal(watcher)?
     let (current, setting) = source()?
     if current.common != repo.common || active_ref(root, setting) != watched || branch_tip(watched)? != tip {

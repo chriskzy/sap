@@ -43,6 +43,35 @@ test "include clones just the requested ignored directories from the worktree ro
     }
 }
 
+test "include clones from the current worktree even when no tracked file matches the remote tip" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-remote-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.git(["remote", "add", "origin", "."])?
+        let _ = r.git(["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        let _ = r.git(["rm", "-qr", "--", "keep", "dir"])?
+        put("${r.dir}/.gitignore", "cache/\nother/\n")?
+        put("${r.dir}/file", "two\n")?
+        r.commit()?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        let src = "${r.dir}/cache/data"
+        put(src, std.text.repeat("local", 4096))?
+
+        let log = r.native(["-b", "topic", "../wt", "origin/main", "--include", "cache"])?
+        assert log.contains("APFS: 0 cloned")
+        let wt = r.at(tmp.join("wt")?)
+        assert wt.rev()? == r.rev("origin/main")?
+        assert wt.git(["rev-parse", "--abbrev-ref", "@{upstream}"])? == "origin/main\n"
+        assert wt.git(["status", "--porcelain"])?.is_empty()
+        assert text("${wt.dir}/file")? == "one\n"
+        let copy = "${wt.dir}/cache/data"
+        assert text(copy)? == text(src)?
+        assert allocation(copy)?.clone_id == allocation(src)?.clone_id
+        assert allocation(copy)?.bytes == 0
+    }
+}
+
 priv fn refused_include(r: Run, path: str = "cache", rev: str = "HEAD") -> str
     needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.r#test.Asserts } fails { Fault, std.sys.IoError } {
     let log = r.reject(["sap", "add", "-b", "retry", "../wt", rev.clone(), "--include", path.clone()])?
@@ -74,6 +103,27 @@ test "include needs an ignored directory in both worktrees with no tracked files
         let _ = refused_include(r)?
         r.commit()?
         let _ = refused_include(r)?
+    }
+}
+
+test "include refuses a target that tracks the directory or no longer ignores it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-target-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        put("${r.dir}/cache/tracked", "tracked")?
+        let _ = r.git(["add", "-f", "cache/tracked"])?
+        r.commit()?
+        let _ = r.git(["rm", "-q", "cache/tracked"])?
+        put("${r.dir}/.gitignore", "other/\n")?
+        r.commit()?
+        put("${r.dir}/.gitignore", "cache/\n")?
+        r.commit()?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        put("${r.dir}/cache/data", "local")?
+        assert refused_include(r, "cache", "HEAD~1")?.contains("not ignored in the new worktree")
+        assert refused_include(r, "cache", "HEAD~2")?.contains("conflicts with the checkout")
     }
 }
 
@@ -113,7 +163,9 @@ test "include never falls back to a checkout without the requested files" {
         let nested = r.reject(["sap", "new", "-b", "retry", "cache/nested", "--include", "cache"])?
         assert nested.contains("contains the destination")
         assert !std.sys.Fs.exists("${r.dir}/cache/nested")?
-        let _ = refused_include(r, "cache", "main")?
+        let _ = refused_include(r, "cache", "unknown-revision")?
+        let _ = r.git(["sap", "add", "-d", "../same", "main", "--include=cache"])?
+        assert text(tmp.join("same/cache/data")?)? == "local"
         r.env.insert("SAP_NO_CLONE", "1")
         assert refused_include(r)?.contains("SAP_NO_CLONE")
         r.env.insert("SAP_NO_CLONE", "0")
@@ -121,6 +173,34 @@ test "include never falls back to a checkout without the requested files" {
         assert refused_include(r)?.contains("post-checkout")
         let _ = r.git(["sap", "add", "-b", "retry", "../wt"])?
         assert !std.sys.Fs.exists(tmp.join("wt/cache")?)?
+    }
+}
+
+test "a start point that moves during inclusion stops before registration" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-moving-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        r.env.insert("OLDER", r.rev()?)
+        put("${r.dir}/file", "two\n")?
+        r.commit()?
+        let _ = r.git(["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        put("${r.dir}/cache/data", "local")?
+        r.env.insert("SOURCE", r.dir.clone())
+        let body = r#"case " $* " in
+            *" check-ignore "*) "$REAL_GIT" -C "$SOURCE" update-ref "$MOVING" "$OLDER" ;;
+        esac"#
+        for rev in ["origin/main", "HEAD"] {
+            r.env.insert("MOVING", if rev == "HEAD" { "HEAD" } else { "refs/remotes/origin/main" })
+            let args: Vec<str> = ["new", "-b", "retry", "../wt", rev.clone(), "--include", "cache"]
+            let out = intercept(r, tmp.path(), body, move args)?
+            assert out.status is .Code { code: 1 }
+            assert out.stderr.contains("$rev moved during preparation")
+            assert !std.sys.Fs.exists(tmp.join("wt")?)?
+            let _ = r.reject(["show-ref", "--verify", "--quiet", "refs/heads/retry"])?
+            assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+        }
     }
 }
 
@@ -133,10 +213,14 @@ test "include reads ignored files at claim time and keeps them out of spare chec
         put("${r.dir}/cache/data", "old")?
         let pool = warm(r)?
         assert !std.sys.Fs.exists("$pool/slot-0/tree/cache")?
+        let _ = r.git(["switch", "-qc", "other"])?
+        put("${r.dir}/file", "two\n")?
+        r.commit()?
         put("${r.dir}/cache/data", "new")?
-        let log = r.native(["--include", "cache", "-d", "../wt"])?
+        let log = r.native(["--include", "cache", "-d", "../wt", "main"])?
         assert log.contains("prewarmed checkout")
         wait_for_workers(log)?
+        assert text(tmp.join("wt/file")?)? == "one\n"
         assert text(tmp.join("wt/cache/data")?)? == "new"
         assert !std.sys.Fs.exists("$pool/slot-0/tree/cache")?
     }
