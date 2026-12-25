@@ -33,6 +33,23 @@ For sharing, choose a **new folder on the same APFS volume** and omit the start 
 
 To see how many files Sap cloned or why it used Git, run `SAP_TRACE=1 git sap new --detach ../scratch`.
 
+## Including ignored directories
+
+```sh
+git sap new -b fix/ui --include node_modules
+git sap new --detach ../scratch --include web/node_modules --include api/node_modules
+```
+
+Each `--include` selects one literal directory relative to the current worktree’s root, even from a subdirectory. Choose non-overlapping directories and a destination outside them. Both the current worktree and the new checkout must ignore each directory itself. A rule like `cache/*` that only ignores its contents is insufficient. Sap rejects tracked files inside the selection, including staged additions.
+
+**Check the source first.** Tracked files come from `HEAD`. The selected directories come from disk, including local caches and secrets. If you installed a package without committing the manifest, the new worktree can import a package its manifest never declared. Sap runs no installer and checks no dependency versions. Include all the directories your project needs and use a clean install if you’re unsure. Generated files with embedded absolute paths can still refer to the original checkout.
+
+Sap [clones the selected files](../src/checkout/include.blood) into private staging before registration. Regular files get independent APFS clones, including separate copies of hard-linked files. Relative symlinks such as `.bin/tsc` must point directly to an existing entry inside the same selected directory. Links to other workspaces, absolute links, symlink chains, nested `.git` entries, special files and unsupported metadata such as custom file attributes stop the checkout. Directory permissions are subject to your umask.
+
+Finish installs and builds before starting Sap. It rechecks source metadata after copying, but a directory can change between checks. With prewarming, only tracked files come from the spare. Sap always reads included directories from the invoking worktree at creation time. They stay ignored: Git can delete them when removing the worktree, even if you changed them.
+
+`--include` requires the `HEAD` fast path. If preparation fails, Sap reports the problem and stops before asking Git to create a branch. Omit the flag to allow the usual Git fallback. The [same recovery steps](#if-creation-stops) apply once registration begins.
+
 ## Prewarming
 
 **Prewarming trades CPU time and disk space for a shorter wait at `git sap new`.** It’s off by default. Ordinary use creates no pool, installs no hook and starts no refill worker.

@@ -60,6 +60,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk \
 | Task | Command |
 | --- | --- |
 | Start a branch in a sibling folder | `git sap new -b feature/auth` |
+| [Clone an ignored directory](docs/development.md#including-ignored-directories) at `HEAD` | `git sap new -b fix/ui --include node_modules` |
 | Choose a folder | `git sap new -b fix/login ../login` |
 | Try an idea without a branch | `git sap new --detach ../experiment` |
 | List worktrees | `git sap list` |
@@ -71,6 +72,8 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk \
 **For file sharing**, let Sap create a new folder on the same APFS volume. Omit the start point or use `HEAD`. If you start from a branch name or commit ID, Sap [uses `git worktree add`](docs/development.md#when-sap-uses-git).
 
 Set `SAP_TRACE=1` to see how many files Sap cloned or why it fell back to Git.
+
+`--include` copies the selected directory as it is now, including any secrets or stale dependencies. Repeat the flag for more directories. If Sap can’t include them all, it stops before registration.
 
 **[Prewarming](docs/development.md#prewarming) is off by default.** With Git 2.54 or later, `git sap warm main` installs a local Git hook to keep one spare checkout of `main` ready. `git sap cool` removes the hook and spare.
 

@@ -13,6 +13,58 @@ test "recognize only supported HEAD checkouts" {
     assert sibling("/tmp/my repo", "feature/auth") == "/tmp/my repo-feature-auth"
 }
 
+test "strip repeated include options, preserving Git operands" {
+    let (args, dirs) = split_includes(["new", "--include", "web/cache/", "-b", "demo", "--include=other dir"])?
+    assert args == ["-b", "demo"]
+    assert dirs == ["web/cache", "other dir"]
+    let (literal, none) = split_includes(["add", "--", "--include", "HEAD"])?
+    assert literal == ["--", "--include", "HEAD"]
+    assert none.is_empty()
+    let (lock, empty) = split_includes(["new", "--lock", "--reason", "--include", "../wt"])?
+    assert lock == ["--lock", "--reason", "--include", "../wt"]
+    assert empty.is_empty()
+    assert (try split_includes(["new", "--include"])).is_err()
+    for bad in ["", "/", "/tmp", ".", "../src", "dir//a", "foo/.GIT/bar", ":!", "--detach"] {
+        assert (try split_includes(["new", "--include", bad.clone()])).is_err()
+    }
+    for other in ["cache", "cache/lib", "cache/lib/sub"] {
+        assert (try split_includes(["new", "--include=cache/lib", "--include", other.clone()])).is_err()
+    }
+}
+
+test "relative links stay inside each individual include" {
+    assert stays_inside("../package/bin/tool", 1)
+    assert stays_inside("a/.././tool", 0)
+    assert !stays_inside("/outside", 5)
+    assert !stays_inside("../outside", 0)
+    assert !stays_inside("../lib/../../outside", 1)
+}
+
+test "include detects file edits and directory additions after copying" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-recheck-")?
+        defer tmp.close()?
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let repo = Repo { root: root.clone(), admin: "", common: "", head: "", hook: "" }
+        let stage = stage_at(repo, "$root/stage")
+        let device = std.sys.Fs.stat(root)?.dev
+        std.sys.Fs.make_dir_all("$root/cache")?
+        std.sys.Fs.make_dir_all("${stage.tree}/cache")?
+        std.sys.write_text("$root/cache/data", "before")?
+        let dir = copy_children(repo, stage, "cache", 0, device)?
+        recheck_dir(repo, stage, dir)?
+        std.sys.write_text("$root/cache/data", "after")?
+        let edited: Option<()> = try recheck_dir(repo, stage, dir)
+        assert edited.is_none()
+        assert std.sys.Fs.read_text("${stage.tree}/cache/data")? == "before"
+        std.sys.Fs.remove("${stage.tree}/cache/data")?
+        let again = copy_children(repo, stage, "cache", 0, device)?
+        std.sys.write_text("$root/cache/extra", "added")?
+        let added: Option<()> = try recheck_dir(repo, stage, again)
+        assert added.is_none()
+    }
+}
+
 test "v2 index keeps embedded tabs and newlines" {
     let data: [u8; 104] = [0; 104]
     std.bytes.store_u32_be_slice(mut data, 0, 0x44495243)

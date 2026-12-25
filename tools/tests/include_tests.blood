@@ -1,0 +1,143 @@
+namespace tools
+
+test "include clones just the requested ignored directories from the worktree root" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let src = "${r.dir}/cache"
+        let dest = "${r.dir}-feature-ui"
+        std.sys.Fs.make_dir_all("$src/.bin")?
+        std.sys.Fs.make_dir_all("$src/pkg")?
+        std.sys.Fs.make_dir_all("${r.dir}/dir/cache/empty")?
+        std.sys.Fs.make_dir_all("${r.dir}/other/cache")?
+        put("${r.dir}/other/cache/secret", "private")?
+        put("${r.dir}/dir/cache/a\nb", "nested")?
+        script("$src/pkg/tool", "exit 0")?
+        std.sys.Fs.symlink("../pkg/tool", "$src/.bin/run")?
+        std.os.link("${r.dir}/keep", "$src/data")?
+        std.os.link("$src/data", "$src/also")?
+        put("${r.dir}/file", "local edit")?
+        let index = std.sys.Fs.read("${r.dir}/.git/index")?
+        let log = r.at("${r.dir}/dir").native(["-b", "feature/ui", "--include", "cache/", "--include=dir/cache"])?
+        assert log.contains("included 4 files")
+        assert text("$dest/file")? == "one\n"
+        assert text("$dest/dir/cache/a\nb")? == "nested"
+        assert std.sys.Fs.list("$dest/dir/cache/empty")?.is_empty()
+        assert !std.sys.Fs.exists("$dest/other")?
+        assert std.sys.Fs.read_link("$dest/cache/.bin/run")? == "../pkg/tool"
+        assert std.sys.Fs.stat("$dest/cache/pkg/tool")?.mode == std.sys.Fs.stat("$src/pkg/tool")?.mode
+        let copy = "$dest/cache/data"
+        assert allocation(copy)?.clone_id == allocation("$src/data")?.clone_id
+        assert allocation(copy)?.bytes == 0
+        assert std.sys.Fs.stat(copy)?.nlink == 1
+        let fd = std.sys.Fs.open(copy, .ReadWrite)?
+        defer std.sys.Fs.close(move fd)?
+        std.sys.Fs.write_at(fd, 0, "edit")?
+        assert text("$src/data")? == text("$dest/cache/also")?
+        assert text(copy)? != text("$src/data")?
+        std.sys.Fs.remove("$src/pkg/tool")?
+        assert text("$dest/cache/.bin/run")?.starts_with("#!/bin/sh")
+        assert r.at(dest).git(["status", "--porcelain"])?.is_empty()
+        assert std.sys.Fs.read("${r.dir}/.git/index")? == index
+    }
+}
+
+priv fn refused_include(r: Run, path: str = "cache", rev: str = "HEAD") -> str
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.r#test.Asserts } fails { Fault, std.sys.IoError } {
+    let log = r.reject(["sap", "add", "-b", "retry", "../wt", rev.clone(), "--include", path.clone()])?
+    assert log.contains("--include")
+    assert !std.sys.Fs.exists("${r.dir}/../wt")?
+    let _ = r.reject(["show-ref", "--verify", "--quiet", "refs/heads/retry"])?
+    assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+    log
+}
+
+test "include needs an ignored directory in both worktrees with no tracked files" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-ignored-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = refused_include(r)?
+        let _ = refused_include(r, "file")?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        std.sys.Fs.make_dir_all("${r.dir}/other")?
+        put("${r.dir}/cache/data", "local")?
+        assert refused_include(r, "other")?.contains("not ignored")
+        put("${r.dir}/.gitignore", "other/\n")?
+        assert refused_include(r, "other")?.contains("new worktree")
+        assert refused_include(r)?.contains("current worktree")
+        put("${r.dir}/.gitignore", "cache/*\n!cache/data\n")?
+        assert refused_include(r)?.contains("not ignored")
+        put("${r.dir}/.gitignore", "cache/\n")?
+        let _ = r.git(["add", "-f", "cache/data"])?
+        let _ = refused_include(r)?
+        r.commit()?
+        let _ = refused_include(r)?
+    }
+}
+
+test "include refuses escaping, chained and broken links, nested repositories and FIFOs" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-links-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let src = "${r.dir}/cache"
+        std.sys.Fs.make_dir_all("$src/dir")?
+        put("$src/data", "private")?
+        std.sys.Fs.symlink("data", "$src/local")?
+        std.sys.Fs.symlink("..", "$src/dir/up")?
+        for target in ["../file", "$src/data", "missing", "local", "dir/up/../../file", "loop"] {
+            std.sys.Fs.symlink(target, "$src/loop")?
+            assert refused_include(r)?.contains("symlink")
+            std.sys.Fs.remove("$src/loop")?
+        }
+        std.sys.Fs.symlink("cache", "${r.dir}/alias")?
+        let _ = refused_include(r, "alias")?
+        let _ = refused_include(r, "alias/dir")?
+        put("$src/dir/.git", "gitdir: somewhere")?
+        assert refused_include(r)?.contains(".git")
+        std.sys.Fs.remove("$src/dir/.git")?
+        fifo(r, "$src/data")?
+        assert refused_include(r)?.contains("special file")
+    }
+}
+
+test "include never falls back to a checkout without the requested files" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-require-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        put("${r.dir}/cache/data", "local")?
+        let nested = r.reject(["sap", "new", "-b", "retry", "cache/nested", "--include", "cache"])?
+        assert nested.contains("contains the destination")
+        assert !std.sys.Fs.exists("${r.dir}/cache/nested")?
+        let _ = refused_include(r, "cache", "main")?
+        r.env.insert("SAP_NO_CLONE", "1")
+        assert refused_include(r)?.contains("SAP_NO_CLONE")
+        r.env.insert("SAP_NO_CLONE", "0")
+        script("${r.dir}/.git/hooks/post-checkout", "exit 0")?
+        assert refused_include(r)?.contains("post-checkout")
+        let _ = r.git(["sap", "add", "-b", "retry", "../wt"])?
+        assert !std.sys.Fs.exists(tmp.join("wt/cache")?)?
+    }
+}
+
+test "include reads ignored files at claim time and keeps them out of spare checkouts" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-include-warm-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        std.sys.Fs.make_dir_all("${r.dir}/cache")?
+        put("${r.dir}/cache/data", "old")?
+        let pool = warm(r)?
+        assert !std.sys.Fs.exists("$pool/slot-0/tree/cache")?
+        put("${r.dir}/cache/data", "new")?
+        let log = r.native(["--include", "cache", "-d", "../wt"])?
+        assert log.contains("prewarmed checkout")
+        wait_for_workers(log)?
+        assert text(tmp.join("wt/cache/data")?)? == "new"
+        assert !std.sys.Fs.exists("$pool/slot-0/tree/cache")?
+    }
+}

@@ -186,7 +186,7 @@ priv fn registered(repo: Repo, stage: Stage, dest: str, args: Vec<str>, counts: 
     0
 }
 
-priv fn create(req: Request, args: Vec<str>, watcher: std.sys.SignalWatcher)
+priv fn create(req: Request, args: Vec<str>, dirs: Vec<str>, watcher: std.sys.SignalWatcher)
     -> u8 needs { Checkout }
     fails { std.sys.IoError, Problem, Cancelled } {
     let timings = timer(enabled("SAP_PROFILE"))
@@ -205,6 +205,11 @@ priv fn create(req: Request, args: Vec<str>, watcher: std.sys.SignalWatcher)
             .None => prepare(repo, stage, watcher, mut timings, false)?,
         }
         check_signal(watcher)?
+        if !dirs.is_empty() {
+            include_dirs(repo, stage, dirs, dest, watcher)?
+            mark(mut timings, "include")
+            check_signal(watcher)?
+        }
         ready
     } catch {
         e => {
@@ -228,20 +233,22 @@ priv fn create(req: Request, args: Vec<str>, watcher: std.sys.SignalWatcher)
     status
 }
 
-priv fn attempt(req: Request, args: Vec<str>)
+priv fn attempt(req: Request, args: Vec<str>, dirs: Vec<str>)
     -> Option<u8> needs { Checkout }
-    fails { std.sys.IoError } {
+    fails { std.sys.IoError, Problem } {
     let watcher = std.sys.Signals.open([.Int, .Hup, .Term])?
     defer watcher.close()?
     let outcome: Option<u8> = try {
-        .Some(create(req, args, watcher)?)
+        .Some(create(req, args, dirs, watcher)?)
     } catch {
         Cancelled { code } => return .Some(code),
         Problem { why } => {
+            if !dirs.is_empty() { fail Problem { why: "--include: $why" } }
             trace("git worktree add ($why)")
             .None
         },
         std.sys.IoError { path, kind } => {
+            if !dirs.is_empty() { fail Problem { why: "--include: $path: ${kind.message()}" } }
             trace("git worktree add ($path: ${kind.message()})")
             .None
         },
