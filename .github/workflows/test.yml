@@ -23,11 +23,12 @@ jobs:
           echo "$PWD/toolchain" >> "$GITHUB_PATH"
       - run: blood pkg fetch
       - run: blood check
-      - run: blood lint sap
+      - run: blood lint --dead --entry sap.main sap
       - run: blood test
+      - run: blood test --engine vm --fuzz 1024 -k 'path scanning'
       - run: blood build --release -o git-sap
       - working-directory: tools
         run: |
           blood check
-          blood lint tools
+          blood lint --dead --entry tools.main tools
           BLOOD_NO_VERDICT_CACHE=1 blood test

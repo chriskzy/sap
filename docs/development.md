@@ -129,16 +129,23 @@ This spreads filesystem work across directories when the layout allows. All work
 
 ## Test
 
-After [building locally](#build-locally), run these on APFS with Git 2.54 or later:
+From `sap/` on APFS with the [local build tools](#build-locally) and Git 2.54 or later:
 
 ```sh
 blood check
-blood lint sap
+blood lint --dead --entry sap.main sap
 blood test
-(cd tools && BLOOD_NO_VERDICT_CACHE=1 blood test)
+blood test --engine vm --fuzz 1024 -k 'path scanning'
+blood build --release -o git-sap
+(
+  cd tools || exit
+  blood check
+  blood lint --dead --entry tools.main tools
+  BLOOD_NO_VERDICT_CACHE=1 blood test
+)
 ```
 
-- [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall. The path validator has a test-only zero-allocation budget. Run `blood test --engine vm --fuzz 1024 -k 'path scanning'` to compare it with a split-based reference on generated paths.
+- [Blood tests](../src/sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall. The path validator has a test-only zero-allocation budget. The fuzz run compares it with a split-based reference on generated paths.
 - The [finite model](../src/lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
 - [Integration tests](../tools/tests) exercise `./git-sap` in disposable repositories. Rebuild the executable first. Disable cached test results because the binary and Git can change independently of the tests.
 - [Benchmark tests](../tools/bench) check the fixtures, workload selection, medians and traces. The benchmarks run separately with `blood run --release` in `tools/`.
