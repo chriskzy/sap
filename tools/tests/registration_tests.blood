@@ -1,0 +1,85 @@
+namespace tools
+
+// Only the child Sap gets the wrapper. Always exec the real Git after the
+// selected fault, unless that invocation has already run to completion.
+priv fn intercept(r: Run, base: str, body: str, dest: str = "../wt") -> std.sys.Output
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process }
+    fails { std.sys.IoError, std.os.Errno, Fault } {
+    let wrapper = "$base/git"
+    let tail = r#"exec "$REAL_GIT" "$@""#
+    script(wrapper, "set -eu\n$body\n$tail")?
+    defer std.sys.Fs.remove(wrapper)?
+    let child = r.clone()
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let .Some(git) = std.sys.which("git", .BinaryOnly) else { fail Fault { why: "Git required" } }
+    child.env.insert("REAL_GIT", git.clone())
+    child.env.insert("PATH", "$base:$path")
+    let binary = std.sys.Fs.resolve("../git-sap")?
+    std.sys.Process.run_status(child.command(binary, ["new", "-d", dest.clone()]))?
+}
+
+priv fn after_registration(r: Run, base: str, body: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.r#test.Asserts }
+    fails { std.sys.IoError, std.os.Errno, Fault } {
+    let start = r#"if [ "$1" = worktree ] && [ "$2" = add ]; then
+    "$REAL_GIT" "$@""#
+    let out = intercept(r, base, "$start\n$body\nexit 0\nfi")?
+    assert out.status is .Code
+    assert !(out.status is .Code { code: 0 })
+    out.stderr
+}
+
+priv const OCCUPY_INDEX: str = "echo busy > .git/worktrees/wt/index.lock"
+
+test "interrupt before registration removes the private stage" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-interrupt-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let out = intercept(r, tmp.path(), r#"case " $* " in *" read-tree "*) kill -TERM "$PPID" ;; esac"#)?
+        assert out.status is .Code { code: 143 }
+        assert !std.sys.Fs.exists(tmp.join("wt")?)?
+        assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+    }
+}
+
+test "a foreign file created after registration survives" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-foreign-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        assert after_registration(r, tmp.path(), "echo mine > ../wt/keep")?.contains("Inspect")
+        assert text(tmp.join("wt/keep")?)? == "mine\n"
+        let stages = matching("${r.dir}/.git", "sap-stage-")?
+        assert stages.len() == 1
+        assert digest("${stages[0]}/tree/keep")? == digest("${r.dir}/keep")?
+    }
+}
+
+test "a competing index lock blocks installation" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-lock-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        assert after_registration(r, tmp.path(), OCCUPY_INDEX)?.contains("Inspect")
+        assert text("${r.dir}/.git/worktrees/wt/index.lock")? == "busy\n"
+        assert !std.sys.Fs.exists(tmp.join("wt/keep")?)?
+    }
+}
+
+test "HEAD movement prevents installation of the wrong commit" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-head-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        put("${r.dir}/later", "only on HEAD")?
+        r.commit()?
+        let log = after_registration(r, tmp.path(), r#""$REAL_GIT" -C ../wt update-ref HEAD HEAD~1"#)?
+        assert log.contains("HEAD changed")
+        assert !std.sys.Fs.exists(tmp.join("wt/later")?)?
+        assert !std.sys.Fs.exists("${r.dir}/.git/worktrees/wt/index")?
+        let stages = matching("${r.dir}/.git", "sap-stage-")?
+        assert stages.len() == 1
+        assert std.sys.Fs.exists("${stages[0]}/tree/later")?
+    }
+}
