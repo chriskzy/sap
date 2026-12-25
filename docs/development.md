@@ -2,6 +2,19 @@
 
 [Build on macOS](../README.md#build-on-macos) · [Prewarming](#prewarming) · [Safety limits](#safety-limits) · [Profile a checkout](#profile-a-checkout) · [Tests](#test) · [Benchmarks](benchmark.md)
 
+## Build locally
+
+From `sap/` with the [macOS build tools](../README.md#build-on-macos):
+
+```sh
+blood pkg fetch
+blood build --release -o git-sap
+export PATH="$PWD:$PATH"
+git sap -h
+```
+
+The first build needs network access to fetch Blood’s `verify` package. Rebuild `git-sap` after changing the source.
+
 ## How Sap creates a worktree
 
 Suppose you’ve edited `README.md` and left a large `assets` folder untouched. A new worktree needs the committed README and an independent copy of the assets. Git supplies the README. APFS lets both copies of the assets use the same disk blocks until someone writes to them.
@@ -88,9 +101,14 @@ Set `BLOOD_THREADS=1`, `4` or `8` before `git sap new` or `python3 bench.py` to 
 
 ## Test
 
-From `sap/`, run `make test` on APFS with Python 3.11 or later and Git with named hook support. This checks and lints the package, runs the Blood tests, builds the release executable and runs the Git/APFS tests. The Python scripts use only the standard library.
+After [building locally](#build-locally), run these on APFS with Python 3.11 or later and Git with named hook support:
 
-The first build needs network access to fetch Blood’s `verify` package. Both `make` and `make test` run `blood pkg fetch` for you. If you use `blood check` or `blood test` directly, run `blood pkg fetch` once in a fresh checkout.
+```sh
+blood check
+blood lint sap
+blood test
+python3 -m unittest -v test_sap
+```
 
 - [Blood tests](../sap_tests.blood) exercise index parsing, path checks, blob verification and the exclusive rename syscall.
 - The [finite model](../lifecycle_tests.blood) explores a racing writer, cleanup and failed installation for one destination entry. Replacing exclusive rename with ordinary rename must produce a counterexample.
@@ -103,11 +121,11 @@ The optional [Tear model](../cli.tear.ts) uses `feature/auth` and `feature-auth`
 From `sap/` with Node.js, npm and Bun installed:
 
 ```sh
-make
+blood build --release -o git-sap
 suite=$(mktemp -d)
 npm install --prefix "$suite" --ignore-scripts --no-audit --no-fund @anomaly/tear@0.4.0
 cp cli.tear.ts "$suite/"
 PATH="$PWD:$PATH" "$suite/node_modules/.bin/tear" test "$suite/cli.tear.ts" --seed 731 --runs 64
 ```
 
-To replay a failure, replace `--seed 731 --runs 64` with `--replay <token> --twice`. The [Tear CLI](https://github.com/anomalyco/tear) prints the token with the failing steps. The regular `make test` suite includes the collision regression and runs without Tear.
+To replay a failure, replace `--seed 731 --runs 64` with `--replay <token> --twice`. The [Tear CLI](https://github.com/anomalyco/tear) prints the token with the failing steps. The integration suite includes the collision regression and runs without Tear.

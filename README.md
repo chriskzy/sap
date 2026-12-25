@@ -40,12 +40,20 @@ Medians of six runs on an M1 Pro with prewarming off. Git can be faster on [smal
 You’ll need an Apple Silicon Mac running macOS 15 or later, Git, the Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood#get-started). Sap pins Blood 0.0.19. Run these commands from the `sap` directory:
 
 ```sh
-make install
+blood pkg fetch
+blood build --release -o "$HOME/.local/bin/git-sap"
 export PATH=~/.local/bin:$PATH
 git sap -h
 ```
 
-Add `~/.local/bin` to your shell’s `PATH` to use `git-sap` in new terminals. To try Sap without installing it, run `make` and `export PATH="$PWD:$PATH"` instead.
+Add `~/.local/bin` to your shell’s `PATH` to use `git-sap` in new terminals. To try Sap without installing it, [build a local copy](docs/development.md#build-locally).
+
+If linking fails with `tapi error: malformed file`, update the Xcode Command Line Tools. If you have the macOS 26 SDK installed, you can also build with that:
+
+```sh
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk \
+  blood build --release -o "$HOME/.local/bin/git-sap"
+```
 
 ## Commands
 

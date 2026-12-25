@@ -21,4 +21,9 @@ jobs:
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
           echo "$PWD/toolchain" >> "$GITHUB_PATH"
-      - run: make test
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint sap
+      - run: blood test
+      - run: blood build --release -o git-sap
+      - run: python3 -m unittest -v test_sap

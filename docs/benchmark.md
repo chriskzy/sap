@@ -163,17 +163,17 @@ These exploratory trials ran the executables directly with profiling enabled. Ea
 
 - **Work distribution and hashing.** Streaming paths to eight Git processes took 1,018 ms on `playground`. Blood workers claiming one file at a time and using CommonCrypto took 799 ms in the same three-round trial. User CPU during creation fell from 1,065 to 248 ms.
 - **Directory cloning.** In four rounds with eight workers, individual clones took 284 ms for the 2,048-file fixture. Batching eligible directories took 175 ms. On `playground` the same change reduced 788 ms to 673 ms. Sap also overlaps the repository and config queries and skips an extra disk flush for the intermediate index that Git replaces.
-- **Tuning.** The 128 MiB fixture took 121 ms with memory mapping and 101 ms with buffered reads. Raising the requested thread count from 8 to 12 or 16 gave no consistent benefit. `--opt 3 --lto thin` gave mixed results, so the Makefile keeps the ordinary Blood release build.
+- **Tuning.** The 128 MiB fixture took 121 ms with memory mapping and 101 ms with buffered reads. Raising the requested thread count from 8 to 12 or 16 gave no consistent benefit. `--opt 3 --lto thin` gave mixed results, so we kept the ordinary Blood release build.
 
 ### Run the local benchmark
 
-After [building Sap](../README.md#build-on-macos), run these from `sap/` with Python 3.11 or later:
+After [building locally](development.md#build-locally), run these from `sap/` with Python 3.11 or later:
 
 ```sh
-make bench
+python3 bench.py
 python3 bench.py --rounds 6 --repo /path/to/your/repo --json my-runs.json
 ```
 
-`make bench` runs only the synthetic fixtures. `--repo` adds a temporary clone of the supplied repository’s current `HEAD`. To compare two releases, save the old executable as `git-sap` in another directory and pass `--baseline /path/to/old/git-sap`. The [saved results](../benchmarks.json) include both binary checksums.
+The default run covers only the synthetic fixtures. `--repo` adds a temporary clone of the supplied repository’s current `HEAD`. To compare two releases, save the old executable as `git-sap` in another directory and pass `--baseline /path/to/old/git-sap`. The [saved results](../benchmarks.json) include both binary checksums.
 
 The [harness](../bench.py) uses deterministic pseudorandom file contents and the same Mac, Git, Blood and APFS allocation method as the [Twig comparison](../twig-results/README.md). It starts a fresh process for every command, checks the source and destination and rejects Sap runs that fall back or share nothing. Filesystem caches stay warm. The initial `playground` run took 652 ms and was excluded. Measured runs ranged from 594 to 634 ms.

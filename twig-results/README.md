@@ -51,7 +51,8 @@ Each case uses a disposable clean checkout borrowing objects from the cache or l
 Start in `sap/` on APFS with [Sap’s build tools](../README.md#build-on-macos), Python 3.11+, Git with `clone --revision` and Rust/Cargo. The harness downloads missing public inputs into the cache and removes the disposable working copies. Reuse the cache for later runs and choose a new output directory to avoid overwriting samples.
 
 ```sh
-make
+blood pkg fetch
+blood build --release -o git-sap
 cache=$(mktemp -d "${TMPDIR:-/tmp}/sap-twig.XXXXXX")
 git clone --depth=1 --no-tags --revision=4dc8826dd209516cb5a1cbc37642151dbebc84d5 \
   https://github.com/leostera/git-twig.git "$cache/twig"
