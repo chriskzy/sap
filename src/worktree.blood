@@ -15,12 +15,13 @@ priv fn check_signal(watcher: std.sys.SignalWatcher)
     }
 }
 
-priv struct Warming { allowed: bool, command: str }
+// A configured hook still needs a matching private watch record.
+priv enum Warming { Disabled, Available, Configured(str) }
 
 priv fn check_config(text: str) -> Warming fails { Problem } {
-    let active = false
+    let ref_event = false
     let hook_enabled = true
-    let command = ""
+    let hook: Warming = .Available
     let symlinks = true
     for pair in text.split("\0") {
         if pair.is_empty() { continue }
@@ -31,14 +32,16 @@ priv fn check_config(text: str) -> Warming fails { Problem } {
             continue
         }
         if key == "hook.sap-prewarm.command" {
-            command = if fields.len() == 2 { fields[1].clone() } else { "" }
+            hook = if fields.len() == 2 && !fields[1].is_empty() {
+                .Configured(fields[1].clone())
+            } else { .Available }
             continue
         }
         // Git still performs the ref transaction, including all its hooks.
         // Keep delegating checkouts with other configured hook events.
         if key.starts_with("hook.") && key.ends_with(".event") && fields.len() == 2
             && fields[1] == "reference-transaction" {
-            if key == "hook.sap-prewarm.event" { active = true }
+            if key == "hook.sap-prewarm.event" { ref_event = true }
             continue
         }
         if key == "core.symlinks" {
@@ -53,7 +56,8 @@ priv fn check_config(text: str) -> Warming fails { Problem } {
         }
         fail Problem { why: "Git configuration: $key" }
     }
-    Warming { allowed: symlinks && hook_enabled, command: if active { move command } else { "" } }
+    if !symlinks || !hook_enabled { return .Disabled }
+    if ref_event { move hook } else { .Available }
 }
 
 priv fn source(start: Start = .Head) -> (Repo, Warming)
@@ -72,7 +76,7 @@ priv fn source(start: Start = .Head) -> (Repo, Warming)
         fail Problem { why: "post-checkout hook or per-worktree config" }
     }
     let warming = check_config(config)?
-    if enabled("SAP_NO_POOL") || enabled("SAP_NO_BULK") || enabled("SAP_NO_CLONE") { warming.allowed = false }
+    if enabled("SAP_NO_POOL") || enabled("SAP_NO_BULK") || enabled("SAP_NO_CLONE") { warming = .Disabled }
     (repo, warming)
 }
 

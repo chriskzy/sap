@@ -24,10 +24,11 @@ priv fn branch_tip(ref: str) -> str needs { std.sys.Process } fails { Problem, s
 // Both the named hook and the private opt-in record must match. A previous
 // automatic pool, a global hook or a late notification cannot opt a repo in.
 priv fn active_ref(root: str, settings: Warming) -> str needs { std.sys.Fs, std.os.Libc } {
-    if !settings.allowed || settings.command.is_empty() || !owned_dir(root) { return "" }
+    let .Configured(command) = settings else { return "" }
+    if !owned_dir(root) { return "" }
     let fields = small_text("$root/watch").split("\n")
     if fields.len() != 2 || !fields[0].starts_with("refs/heads/") || !fields[1].starts_with("/")
-        || hook_command(fields[0], fields[1]) != settings.command { return "" }
+        || hook_command(fields[0], fields[1]) != command { return "" }
     fields[0].clone()
 }
 
@@ -125,7 +126,7 @@ priv fn warm(branch: str) -> u8 needs { Checkout } fails { Problem, std.sys.IoEr
         fail Problem { why: "expected an existing local branch. Try git sap warm main." }
     }
     let (repo, settings) = source()?
-    if !settings.allowed { fail Problem { why: "prewarming is disabled by the environment or Git configuration" } }
+    if settings is .Disabled { fail Problem { why: "prewarming is disabled by the environment or Git configuration" } }
     check_hook_support()?
     let root = pool_dir(repo)
     let fresh = !std.sys.Fs.exists(root)?
