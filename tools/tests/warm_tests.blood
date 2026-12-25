@@ -112,7 +112,7 @@ test "a missing or broken Sap executable cannot veto a commit" {
         let tmp = std.r#test.TempDir.with_prefix("sap-moved-")?
         defer tmp.close()?
         let r = seed(tmp.path())?
-        let dir = tmp.join(r#"Sap's $local install"#)?
+        let dir = tmp.join(r#"Sap's $local sap-prewarm-v1-install"#)?
         std.sys.Fs.make_dir_all(dir)?
         let binary = "$dir/git-sap"
         let _ = std.sys.Fs.copy_file_with("../git-sap", binary, .{})?

@@ -1,5 +1,7 @@
 namespace sap
 
+priv const HOOK_MARKER: str = " sap-prewarm-v1-"
+
 // Git appends the transaction phase as a positional argument to the shell
 // command. Drain stdin even for the phases that can veto a Git operation.
 // The final ':' absorbs Git's appended arguments and always succeeds. Only
@@ -12,7 +14,13 @@ priv fn hook_command(ref: str, program: str) -> str {
     cmd.push(r#" __notify "$ref" </dev/null >/dev/null 2>&1; fi; done; :"#)
     // Let cool identify an unedited command even if the user moved the
     // binary or manually deleted the pool. This is an ownership convention.
-    "$cmd sap-prewarm-v1-${fingerprint(cmd)}"
+    "$cmd$HOOK_MARKER${fingerprint(cmd)}"
+}
+
+priv fn unedited_hook(command: str) -> bool {
+    // The executable path itself can contain the marker.
+    let .Ok(parts) = try command.rsplit_once(HOOK_MARKER) else { return false }
+    parts.after == fingerprint(parts.before)
 }
 
 priv fn branch_tip(ref: str) -> Option<str> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
@@ -80,21 +88,16 @@ priv fn remove_hook(required: bool) needs { std.sys.Process } fails { Problem, s
     let entries = hook_entries(true)?
     if entries.is_empty() { return }
     let parts = entries.split("\0")[0].split("\n")
-    if parts.len() == 2 && parts[0] == "hook.sap-prewarm.command" {
+    if parts.len() == 2 && parts[0] == "hook.sap-prewarm.command" && unedited_hook(parts[1]) {
         let command = parts[1]
-        let marker = " sap-prewarm-v1-"
-        let body = command.split(marker)
-        let digest = body.pop() ?? ""
-        if !body.is_empty() && digest == fingerprint(std.text.join(body, marker)) {
-            if entries == hook_records(command) {
-                unset_hook("event", "reference-transaction")?
-            } else if entries != "hook.sap-prewarm.command\n$command\0" {
-                fail Problem { why: "hook.sap-prewarm changed; leaving it alone" }
-            }
-            // Also handles interruption between the two config writes.
-            unset_hook("command", command)?
-            return
+        if entries == hook_records(command) {
+            unset_hook("event", "reference-transaction")?
+        } else if entries != "hook.sap-prewarm.command\n$command\0" {
+            fail Problem { why: "hook.sap-prewarm changed; leaving it alone" }
         }
+        // Also handles interruption between the two config writes.
+        unset_hook("command", command)?
+        return
     }
     if required { fail Problem { why: "hook.sap-prewarm changed; leaving it alone" } }
 }
