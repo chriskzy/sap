@@ -1,0 +1,73 @@
+namespace tools
+
+priv fn put(path: str, data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, data)?
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+priv fn chmod(path: str, mode: u32) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open(path, std.os.O_RDONLY, 0)?
+    defer std.os.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(), mode)?
+}
+
+priv fn script(path: str, body: str)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    put(path, "#!/bin/sh\n$body\n")?
+    chmod(path, 0o755)?
+}
+
+priv fn matching(dir: str, prefix: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    ["$dir/${e.name}" for e in std.sys.Fs.list(dir)? if e.name.starts_with(prefix)]
+}
+
+pub fn Run.commit(r: Run) needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    let _ = r.git(["add", "-A"])?
+    let _ = r.git(["commit", "-qm", "snapshot"])?
+}
+
+priv fn seed(base: str, format: str = "sha1") -> Run
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc }
+    fails { std.sys.IoError, Fault, std.os.Errno } {
+    let dir = "$base/original repo"
+    std.sys.Fs.make_dir_all("$dir/dir")?
+    let r = environment(dir, false)?
+    let _ = r.git(["init", "-q", "-b", "main", "--object-format=$format"])?
+    put("$dir/keep", std.text.repeat("01234567", 32768))?
+    put("$dir/file", "one\n")?
+    script("$dir/dir/tool", "")?
+    std.sys.Fs.symlink("file", "$dir/link")?
+    put("$dir/.gitignore", "cache/\n")?
+    r.commit()?
+    r
+}
+
+pub fn Run.reject(r: Run, move args: Vec<str>) -> str
+    needs { std.sys.Process } fails { std.sys.IoError, Fault } {
+    execute(r.command("git", move args), true)?.stderr
+}
+
+pub fn Run.native(r: Run, move args: Vec<str>) -> str
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let argv: Vec<str> = ["sap", "new"]
+    argv.append_move(move args)
+    let log = r.trace(move argv)?
+    if !log.contains("sap: APFS:") { fail Fault { why: log } }
+    let admin = r.git(["rev-parse", "--absolute-git-dir"])?.trim()
+    if !matching(admin, "sap-stage-")?.is_empty() { fail Fault { why: "leaked private stage" } }
+    log
+}
+
+priv fn compare(r: Run, target: str)
+    needs { std.sys.Fs, std.sys.Process, std.r#test.Asserts } fails { std.sys.IoError, Fault } {
+    let base = "${r.dir}/../baseline"
+    let _ = r.git(["worktree", "add", "--detach", base.clone(), "HEAD"])?
+    assert contents(target)? == contents(base)?
+    let queries: Vec<Vec<str>> = [["status", "--porcelain", "-z"], ["ls-files", "-s", "-z"], ["rev-parse", "HEAD"]]
+    for args in queries {
+        assert r.at(target).git(args.clone())? == r.at(base).git(args.clone())?
+    }
+}

@@ -1,0 +1,72 @@
+namespace tools
+
+priv extern service Darwin {
+    fn getattrlist(path: std.ffi.CStr, @ptr attrs: [u32], mut data: [u8], options: u32)
+        -> i32 fails { std.os.Errno } = "getattrlist";
+}
+
+@derive(Copy)
+priv struct Allocation { bytes: u64, clone_id: u64 }
+
+// Darwin sys/attr.h: five attribute groups. FSOPT_ATTR_CMN_EXTENDED requests
+// ATTR_CMNEXT_PRIVATESIZE and ATTR_CMNEXT_CLONEID in the fork attribute group.
+priv fn allocation(path: str) -> Allocation needs { Darwin } fails { Fault } {
+    let attrs: [u32; 6] = [5, 0, 0, 0, 0, 0x008 | 0x100]
+    let data: [u8; 20] = [0; 20]
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) catch {
+            std.Malformed { .. } => fail Fault { why: "invalid path" },
+        }
+        let _ = Darwin.getattrlist(name, attrs, mut data, 0x20) catch {
+            std.os.Errno { code } => fail Fault { why: "getattrlist: $path (errno $code); APFS required" },
+        }
+    }
+    if std.bytes.load_u32_le(data, 0) != 20 { fail Fault { why: "incomplete APFS metadata: $path" } }
+    Allocation { bytes: std.bytes.load_u64_le(data, 4), clone_id: std.bytes.load_u64_le(data, 12) }
+}
+
+priv fn digest(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    let hash = std.crypto.Sha256.new()
+    let buffer = std.bytes.Bytes.with_capacity(65536)
+    while std.sys.Fs.read_some(fd, mut buffer)? > 0 {
+        hash.update(buffer.view_of())
+        buffer.clear()
+    }
+    std.enc.hex_str(hash.finish())
+}
+
+@derive(std.Eq)
+priv enum Fingerprint {
+    Link { target: str }
+    File { executable: bool, sha256: str }
+}
+
+// Include ignored and untracked paths. Only the root .git belongs to Git.
+priv fn inventory(root: str, prefix: str, mut files: Map<str, Fingerprint>)
+    needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let listing = std.sys.Fs.list_lossless("$root/$prefix")?
+    if !listing.invalid.is_empty() { fail Fault { why: "non-UTF-8 path in $root/$prefix" } }
+    for entry in listing.entries {
+        let name = "$prefix${entry.name}"
+        if name == ".git" { continue }
+        let path = "$root/$name"
+        let st = std.sys.Fs.stat(path)?
+        match st.kind {
+            .Dir => inventory(root, "$name/", mut files)?,
+            .Symlink => files.insert(name.clone(), .Link { target: std.sys.Fs.read_link(path)? }),
+            .File => files.insert(name.clone(), .File {
+                executable: st.mode & 0o100 != 0, sha256: digest(path)?,
+            }),
+            .Other => fail Fault { why: "unexpected file type: $path" },
+        }
+    }
+}
+
+priv fn contents(root: str) -> Map<str, Fingerprint>
+    needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let files = Map.new<str, Fingerprint>()
+    inventory(root, "", mut files)?
+    files
+}

@@ -1,0 +1,7 @@
+/// Exercise the release executable from outside the Sap package.
+Package {
+    name: "tools"
+    toolchain: "0.0.19"
+    caps: [.Env, .Fs, .Process, .Stdio, .Clock]
+    ffi: Ffi { symbols: ["getattrlist"] }
+}

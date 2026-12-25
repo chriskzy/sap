@@ -1,0 +1,141 @@
+namespace tools
+
+test "creation help explains Sap outside a repository" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-help-")?
+        defer tmp.close()?
+        let r = environment(tmp.path(), false)?
+        let help = r.git(["sap", "-h"])?
+        assert help.contains("../<repo>-feature-auth")
+        assert help.contains("APFS")
+        for action in ["new", "add"] {
+            for flag in ["-h", "--help"] {
+                let out = execute(r.command("git", ["sap", action.clone(), flag.clone()]))?
+                assert out.stdout == help
+                assert out.stderr.is_empty()
+            }
+            let missing = execute(r.command("git", ["sap", action.clone()]), true)?
+            assert missing.status is .Code { code: 129 }
+            assert missing.stdout.is_empty()
+            assert missing.stderr.contains(help)
+        }
+    }
+}
+
+test "reopen a branch after removing its worktree" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-reopen-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let login = r.at(tmp.join("login")?)
+        let _ = r.native(["-b", "fix/login", "../login"])?
+        let _ = login.git(["commit", "--allow-empty", "-qm", "login work"])?
+        let tip = login.rev()?
+        let _ = r.git(["sap", "remove", "../login"])?
+        let retry = r.reject(["sap", "new", "-b", "fix/login"])?
+        assert retry.contains("git sap new <path> <branch>")
+        let _ = r.git(["sap", "new", "../login", "fix/login"])?
+        assert login.git(["branch", "--show-current"])? == "fix/login\n"
+        assert login.rev()? == tip
+    }
+}
+
+test "colliding shortcuts leave the second branch available" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-collision-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.native(["-b", "feature/auth"])?
+        let file = "${r.dir}-feature-auth/file"
+        put(file, "unfinished\n")?
+        for value in ["0", "1"] {
+            let other = r.clone()
+            other.env.insert("SAP_NO_CLONE", value.clone())
+            let log = other.reject(["sap", "new", "-b", "feature-auth"])?
+            assert log.contains("git sap new -b <branch> <path>")
+            assert text(file)? == "unfinished\n"
+            let _ = r.reject(["show-ref", "--verify", "--quiet", "refs/heads/feature-auth"])?
+        }
+        let _ = r.native(["-b", "feature-auth", "../second"])?
+    }
+}
+
+test "only explicit destinations can reuse an empty folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-empty-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let dst = "${r.dir}-demo"
+        std.sys.Fs.make_dir_all(dst)?
+        let _ = r.reject(["sap", "new", "-b", "demo"])?
+        assert std.sys.Fs.list(dst)?.is_empty()
+        let _ = r.git(["sap", "new", "-b", "demo", dst.clone()])?
+        assert r.at(dst).git(["branch", "--show-current"])? == "demo\n"
+    }
+}
+
+test "occupied destinations survive and rejected adds create no branch" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-occupied-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let dst = tmp.join("occupied")?
+        let link = tmp.join("dangling")?
+        std.sys.Fs.make_dir_all(dst)?
+        put("$dst/keep", "mine")?
+        let _ = r.reject(["sap", "new", "-d", dst.clone()])?
+        std.sys.Fs.symlink("missing", link)?
+        for path in [dst.clone(), "$dst/keep", link.clone()] {
+            let _ = r.reject(["sap", "add", "-b", "retry", path.clone(), "HEAD"])?
+            let _ = r.reject(["show-ref", "--verify", "--quiet", "refs/heads/retry"])?
+        }
+        assert text("$dst/keep")? == "mine"
+        assert std.sys.Fs.read_link(link)? == "missing"
+        let _ = r.reject(["sap", "new", "-b", "main", "../invalid"])?
+        assert !std.sys.Fs.exists(tmp.join("invalid")?)?
+        assert matching("${r.dir}/.git", "sap-stage-")?.is_empty()
+    }
+}
+
+test "invalid UTF-8 cannot remove a checkout named with a replacement character" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-utf8-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.native(["-d", "../odd-�"])?
+        // Blood arguments are UTF-8. Have sh pass a literal 0xff to Git.
+        let cmd = r.command("/bin/sh", ["-c", r#"exec git sap remove --force "../odd-$(printf '\377')""#])
+        assert execute(cmd, true)?.stderr.contains("UTF-8")
+        assert std.sys.Fs.exists(tmp.join("odd-�/keep")?)?
+    }
+}
+
+test "shortcut from a subdirectory shares data and protects edits on removal" {
+    provide { std.sys.Host, std.os.Libc, Darwin } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-remove-")?
+        defer tmp.close()?
+        let r = seed(tmp.path())?
+        let _ = r.at("${r.dir}/dir").native(["-b", "feature/auth"])?
+        let target = "${r.dir}-feature-auth"
+        compare(r, target)?
+        assert r.at(target).git(["branch", "--show-current"])? == "feature/auth\n"
+        assert r.git(["sap", "list", "--porcelain", "-z"])? == r.git(["worktree", "list", "--porcelain", "-z"])?
+        let src = "${r.dir}/keep"
+        let dst = "$target/keep"
+        assert std.sys.Fs.stat(src)?.inode != std.sys.Fs.stat(dst)?.inode
+        let copy = allocation(dst)?
+        assert copy.clone_id != 0 && copy.clone_id == allocation(src)?.clone_id
+        assert copy.bytes == 0
+        {
+            let fd = std.sys.Fs.open(dst, .ReadWrite)?
+            defer std.sys.Fs.close(move fd)?
+            std.sys.Fs.write_at(fd, 0, "changed")?
+        }
+        assert text(src)?.starts_with("01234567")
+        let _ = r.reject(["sap", "remove", target.clone()])?
+        assert std.sys.Fs.exists(dst)?
+        let _ = r.git(["sap", "remove", "--force", target.clone()])?
+        assert !std.sys.Fs.exists(target)?
+        let _ = r.git(["show-ref", "--verify", "refs/heads/feature/auth"])?
+    }
+}
