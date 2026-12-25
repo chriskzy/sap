@@ -138,33 +138,56 @@ test "private Git commands never use the source index" {
 }
 
 test "Git blob IDs include the header and exact byte length" {
-    provide { std.sys.Host, std.os.Libc, Darwin } {
+    provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-blob-")?
         defer tmp.close()?
         let file = tmp.join("blob")?
-        std.sys.write_text(file, "sap\n")?
+        // git hash-object --stdin in SHA-1 and SHA-256 repositories.
         let sha1 = std.enc.hex_decode_vec("61ccb2e7afc7806ac0bf549d9474f6a7d50b9b48")?
         let sha256 = std.enc.hex_decode_vec("1d41e407b998e25ee3a9f93ab297330fa72e3fb52aa2170b3c07be6261ab293a")?
         let buf = std.bytes.Bytes.new()
-        for id in [sha1.clone(), sha256] {
+        for id in [sha1, sha256] {
+            std.sys.write_text(file, "sap\n")?
             let fd = std.os.open(file, std.os.O_RDONLY, 0)?
             defer std.os.close_quiet(move fd)
             assert verify_blob(fd, 4, id, true, mut buf)? is .Verified
+            std.sys.write_text(file, "Sap\n")?
+            let changed = std.os.open(file, std.os.O_RDONLY, 0)?
+            defer std.os.close_quiet(move changed)
+            assert verify_blob(changed, 4, id, true, mut buf)? is .Mismatch
         }
-        std.sys.write_text(file, "Sap\n")?
-        let changed = std.os.open(file, std.os.O_RDONLY, 0)?
-        defer std.os.close_quiet(move changed)
-        assert verify_blob(changed, 4, sha1, true, mut buf)? is .Mismatch
         std.sys.write_text(file, "")?
-        let empty = std.os.open(file, std.os.O_RDONLY, 0)?
-        defer std.os.close_quiet(move empty)
-        let empty_id = std.enc.hex_decode_vec("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")?
-        assert verify_blob(empty, 0, empty_id, true, mut buf)? is .Verified
+        let empty1 = std.enc.hex_decode_vec("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")?
+        let empty256 = std.enc.hex_decode_vec("473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813")?
+        for id in [empty1, empty256] {
+            let empty = std.os.open(file, std.os.O_RDONLY, 0)?
+            defer std.os.close_quiet(move empty)
+            assert verify_blob(empty, 0, id, true, mut buf)? is .Verified
+        }
+    }
+}
+
+test "blob verification fails on unsupported IDs and incomplete reads" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("sap-short-")?
+        defer tmp.close()?
+        let file = tmp.join("blob")?
+        std.sys.write_text(file, "short")?
+        let buf = std.bytes.Bytes.new()
+        let oid: [u8; 32] = [0; 32]
+        for width in [20u64, 32] {
+            let fd = std.os.open(file, std.os.O_RDONLY, 0)?
+            defer std.os.close_quiet(move fd)
+            let invalid: Option<Blob> = try verify_blob(fd, 5, oid[..width - 1], false, mut buf)
+            assert invalid.is_none()
+            let short: Option<Blob> = try verify_blob(fd, 6, oid[..width], false, mut buf)
+            assert short.is_none()
+        }
     }
 }
 
 test "keep Git's text check when CR and LF straddle read buffers" {
-    provide { std.sys.Host, std.os.Libc, Darwin } {
+    provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("sap-text-")?
         defer tmp.close()?
         let file = tmp.join("blob")?
@@ -173,13 +196,16 @@ test "keep Git's text check when CR and LF straddle read buffers" {
         buf.push_str("\r\nclean\n")
         let size = buf.len()
         std.sys.Fs.write(file, buf.into_vec())?
-        let oid = std.enc.hex_decode_vec("6972bf4706ba0a27f14443f13b3efda6444fa9e3")?
+        let sha1 = std.enc.hex_decode_vec("6972bf4706ba0a27f14443f13b3efda6444fa9e3")?
+        let sha256 = std.enc.hex_decode_vec("44c76c1004ea9302ead18e4135fe2ffddb6a76689b951c814710489e6cb938c0")?
         let scratch = std.bytes.Bytes.new()
-        for text in [true, false] {
-            let fd = std.os.open(file, std.os.O_RDONLY, 0)?
-            defer std.os.close_quiet(move fd)
-            let blob = verify_blob(fd, size, oid, text, mut scratch)?
-            if text { assert blob is .RefreshText } else { assert blob is .Verified }
+        for oid in [sha1, sha256] {
+            for text in [true, false] {
+                let fd = std.os.open(file, std.os.O_RDONLY, 0)?
+                defer std.os.close_quiet(move fd)
+                let blob = verify_blob(fd, size, oid, text, mut scratch)?
+                if text { assert blob is .RefreshText } else { assert blob is .Verified }
+            }
         }
     }
 }

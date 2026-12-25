@@ -21,7 +21,7 @@ Suppose you’ve edited `README.md` and left a large `assets` folder untouched. 
 
 1. **Read the commit.** Git resolves the start point (default `HEAD`) and builds a [private index](../src/checkout/index.blood) from that commit. Sap reads the paths, modes and blob IDs from this index and asks Git for the checkout attributes. It leaves the source index alone.
 2. **Prepare the directories.** Sap [creates directories in parallel](../src/checkout/plan.blood), one level at a time. A flat directory with at least four eligible files can use one [`fclonefileat`](../src/checkout/darwin.blood) call. Sap checks names and types against the plan before and after the clone. It clones other files individually from open descriptors and never follows symlinks to find a source file.
-3. **Verify the bytes.** [Blood workers](../src/checkout/checkout.blood) take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../src/checkout/blob.blood) with Apple’s CommonCrypto. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
+3. **Verify the bytes.** [Blood workers](../src/checkout/checkout.blood) take the next file as they finish. Each worker reads the private clone in chunks of up to 256 KiB and [computes its Git blob ID](../src/checkout/blob.blood) with Blood’s `std.crypto.Sha1` or `std.crypto.Sha256`, depending on the repository’s object format. It compares the digest with the index and checks that the file stayed unchanged. Git writes missing files, mismatches, symlinks, `.gitattributes` and paths that need special checkout conversions.
 4. **Update the index.** Workers borrow the index read-only. Once they finish, Sap records timestamps and file identity for verified plain files. For paths subject to LF normalization, workers also look for carriage returns while hashing. If they find one, Sap leaves the stat fields empty so Git can check the conversion. Otherwise Git can skip a second read. Git still refreshes and rewrites the index and checks it against the commit.
 5. **Register the worktree.** Git runs `worktree add --no-checkout`. Sap [checks the registration and `HEAD`](../src/worktree.blood), takes the index lock and moves top-level entries and the index into place. Exclusive renames prevent Sap from overwriting files another process created.
 
@@ -94,7 +94,7 @@ Sap targets trusted local repositories on Apple Silicon Macs. It uses copy-on-wr
 
 - **Git compatibility.** Sap [delegates unsupported checkouts to Git](#when-sap-uses-git). When Sap handles the checkout itself, it omits the initial reset reflog entry and `ORIG_HEAD`.
 - **Directory cloning.** Apple’s `clonefile(2)` manual discourages directory cloning. Sap limits it to checked flat directories, clones individual files when a directory is ineligible and abandons the stage if the copied directory fails validation. Set `SAP_NO_BULK=1` to disable directory cloning and bypass the pool.
-- **Blob verification.** CommonCrypto calculates standard Git blob IDs for SHA-1 and SHA-256 repositories. It lacks Git’s optional SHA1DC collision detection. Set `SAP_NO_CLONE=1` to let Git handle the entire checkout.
+- **Blob verification.** In SHA-1 repositories, Sap computes standard Git blob IDs without Git’s optional SHA1DC collision detection. Set `SAP_NO_CLONE=1` to let Git handle the entire checkout.
 
 ### If creation stops
 
