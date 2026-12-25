@@ -77,30 +77,30 @@ priv fn check_destination(path: str, inferred: bool)
 }
 
 // With only a path, Git infers a branch name from the destination.
-priv enum Start { InferBranch, Head, Revision(str) }
+@derive(Copy)
+priv enum Start { InferBranch, Head, Revision(view str) }
 priv struct Request { path: str, start: Start }
 
 // Keep the original argument vector for Git. Only recognize forms whose
 // checkout we can predict before the destination is registered.
-priv fn request(args: Vec<str>) -> Option<Request> {
-    if args.is_empty() { return .None }
-    let index: u64 = match args[0] {
+priv fn request(args: Vec<str>) -> Option<Request> from { args } {
+    let index: u64 = match args.get_view(0)? {
         "-b" => 2,
         "-d" | "--detach" => 1,
         _ => 0,
     }
-    if args.len() < index + 1 || args.len() > index + 2 { return .None }
+    let path = args.get_view(index)?
+    if args.len() > index + 2 || path.is_empty() || path.starts_with("-") { return .None }
     if index == 2 && (args[1].is_empty() || args[1].starts_with("-")) { return .None }
-    if args[index].is_empty() || args[index].starts_with("-") { return .None }
-    let start: Start = if args.len() == index + 1 {
-        if index == 0 { .InferBranch } else { .Head }
-    } else {
-        let rev: view str = args[index + 1]
+    let start: Start = match args.get_view(index + 1) {
+        .None if index == 0 => .InferBranch,
+        .None | .Some("HEAD") => .Head,
         // `@` can name a local branch even though rev-parse treats it as HEAD.
-        if rev.is_empty() || rev.starts_with("-") || rev == "@" || rev.starts_with(":") { return .None }
-        if rev == "HEAD" { .Head } else { .Revision(rev.to_owned()) }
+        .Some("" | "@") => return .None,
+        .Some(rev) if rev.starts_with("-") || rev.starts_with(":") => return .None,
+        .Some(rev) => .Revision(rev),
     }
-    .Some(Request { path: args[index].clone(), start })
+    .Some(Request { path: path.to_owned(), start })
 }
 
 priv fn add_include(mut dirs: Vec<str>, move path: str) fails { Problem } {

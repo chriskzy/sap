@@ -1,6 +1,10 @@
 namespace sap
 
 test "recognize checkout forms and preserve explicit revisions" {
+    assert request([]).is_none()
+    assert request(["--detach"]).is_none()
+    assert request(["-b", "-invalid", "../wt"]).is_none()
+    assert request(["../wt", "HEAD", "extra"]).is_none()
     assert request(["-b", "feature/auth", "../wt", "origin/main"]) is .Some(Request {
         path: "../wt", start: .Revision("origin/main"),
     })
@@ -9,6 +13,8 @@ test "recognize checkout forms and preserve explicit revisions" {
     assert request(["../wt", "HEAD"]) is .Some(Request { start: .Head, .. })
     assert request(["../wt"]) is .Some(Request { start: .InferBranch, .. })
     assert request(["../wt", "HEAD~1"]) is .Some(Request { start: .Revision("HEAD~1"), .. })
+    let args: Vec<str> = ["--detach", "../wt", "origin/a-long-starting-revision-with-λ"]
+    assert request(args) is .Some(Request { start: .Revision(rev), .. }) && rev == args[2]
     for rev in ["", "-", "@", ":/subject", "--no-checkout"] {
         assert request(["../wt", rev.clone()]).is_none()
     }
