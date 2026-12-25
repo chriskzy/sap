@@ -11,6 +11,7 @@ test "prewarming is opt-in, private and single use" {
         let first = r.at("${r.dir}/dir").native(["-b", "first"])?
         assert !first.contains("pool worker") && !first.contains("prewarmed checkout")
         assert !std.sys.Fs.exists("${r.dir}/.git/sap-pool-v1")?
+        assert text(config)? == before_config
         // Git versions differ on the exit status of an empty hook list.
         let hooks = std.sys.Process.run_status(r.command("git", ["hook", "list", "reference-transaction"]))?
         assert hooks.status is .Code { code: 0 } || hooks.status is .Code { code: 1 }
@@ -23,13 +24,16 @@ test "prewarming is opt-in, private and single use" {
         assert r.git(["sap", "list", "--porcelain"])?.split("worktree ").len() == 3
         let original = "${r.dir}-first"
         put("$original/file", "unfinished\n")?
+        put("${r.dir}/file", "two\n")?
+        let _ = r.git(["add", "file"])?
         let index = std.sys.Fs.read("${r.dir}/.git/index")?
         let tree = "$pool/slot-0/tree"
         for i in 2..5 {
             let before = std.sys.Fs.stat("$tree/keep")?.inode
-            let log = r.native(["-d", "../wt$i"])?
+            let log = r.trace(["sap", "add", "-b", "topic-$i", "../wt$i"])?
             assert log.contains("prewarmed checkout")
             let wt = tmp.join("wt$i")?
+            assert r.at(wt).git(["branch", "--show-current"])? == "topic-$i\n"
             assert std.sys.Fs.stat("$wt/keep")?.inode == before
             assert text("$wt/file")? == "one\n"
             assert r.at(wt).git(["status", "--porcelain"])?.is_empty()
